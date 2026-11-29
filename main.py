@@ -999,9 +999,11 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 "alertada": aprobada_rag,
             })
 
-            if not aprobada_rag:
+                        if not aprobada_rag:
                 STATE["rag_blocked"] += 1
+                print(f"[RAG VETO] {juego_str} | {mkey.upper()} {o['name']}{linea_str} @ {cuota_am} (ROI {roi:+.1%}) -> {auditoria.get('resumen')}")
                 continue
+
 
             if roi > STATE["max_roi_seen"]:
                 STATE["max_roi_seen"] = round(roi, 4)
