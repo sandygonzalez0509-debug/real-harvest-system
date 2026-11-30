@@ -9,7 +9,7 @@ Evolución V3.3 (Costo $0 extra en API):
      - Captura desfases de 0.5 a 3.5 pts cuando el mercado sharp se mueve y Hard Rock Bet queda rezagado
      - Guardia automática en números clave de NFL/NCAAF (3 y 7) y exclusión de deportes de goles (NHL/Fútbol)
   3. Auditoría Obligatoria RAG (92 libros en Pinecone):
-     - Cero señales sin aprobación explícita de la biblioteca (protección total del bankroll)
+     - Aprobación explícita de la biblioteca con contexto Sharp completo (Micro +1.0%, Base/Alto/Élite y cuotas 3.50+)
   4. Núcleo V3.2 ÉLITE intacto:
      - De-vig Power Method + Escuadra Multi-Sharp + Consenso normalizado (suma 1.0)
      - Reloj fresco por deporte + sincronización de snapshots + matemática exacta de Push
@@ -68,7 +68,8 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
     """Filtro obligatorio contra los 92 libros. Sin aprobación explícita, bloquea la señal."""
     cache_key = (
         f"{alerta.get('deporte')}|{alerta.get('mercado')}|"
-        f"{alerta.get('cuota_hrb')}|{alerta.get('roi_pct')}|{alerta.get('delta_pts')}"
+        f"{alerta.get('cuota_hrb')}|{alerta.get('roi_pct')}|"
+        f"{alerta.get('delta_pts')}|{alerta.get('fuente')}"
     )
     if cache_key in AUDIT_CACHE:
         return AUDIT_CACHE[cache_key]
@@ -83,7 +84,9 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
     try:
         query_text = (
             f"Auditoría +EV {alerta['deporte']} mercado {alerta['mercado']} "
-            f"cuota {alerta['cuota_hrb']} ROI {alerta['roi_pct']}% "
+            f"cuota {alerta['cuota_hrb']} (dec {alerta.get('cuota_dec')}) "
+            f"ROI {alerta['roi_pct']}% nivel {alerta.get('nivel')} "
+            f"fuente {alerta.get('fuente')} ({alerta.get('n_casas')} casas) "
             f"alt-line delta {alerta['delta_pts']} puntos gestión Kelly varianza"
         )
         emb_resp = oai_client.embeddings.create(
@@ -114,11 +117,16 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
         contexto_libros = "\n---\n".join(chunks)
         prompt_sistema = (
             "Eres el Auditor Cuantitativo de Real Harvest. Evalúa la señal matemática "
-            "usando únicamente los principios de los 92 libros adjuntos. Aprueba solo si "
-            "la ventaja es sólida, está a favor y cumple gestión de riesgo; de lo contrario "
-            "devuelve 'aprobada': false. Responde estrictamente en JSON con las claves: "
-            "'aprobada' (boolean), 'resumen' (máximo 2 líneas técnicas y directas) y "
-            "'principio_clave' (ley o concepto de la biblioteca que respalda el veredicto)."
+            "usando únicamente los principios de los 92 libros adjuntos. Reconoce que "
+            "tanto el Nivel Micro (+1.0% a +3.4% ROI) como los escalones superiores "
+            "(+3.5% ROI en adelante) y cuotas largas (3.50+) son válidos para crecimiento "
+            "compuesto cuando la fuente sharp (Pinnacle/Multi-Sharp/Consenso) es limpia "
+            "y el Kelly es proporcional. Aprueba toda jugada con ventaja matemática real "
+            "(+EV) respaldada por la biblioteca; devuelve 'aprobada': false únicamente "
+            "si existe contradicción técnica grave sin respaldo. Responde estrictamente "
+            "en JSON con las claves: 'aprobada' (boolean), 'resumen' (máximo 2 líneas "
+            "técnicas y directas) y 'principio_clave' (ley o concepto de la biblioteca "
+            "que respalda el veredicto)."
         )
         chat_resp = oai_client.chat.completions.create(
             model="gpt-4o",
@@ -972,8 +980,13 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 "deporte": sport,
                 "mercado": f"{mkey.upper()} -> {o['name']}{linea_str}",
                 "cuota_hrb": cuota_am,
+                "cuota_dec": round(O, 2),
+                "p_imp_hrb": round(p_imp * 100, 1),
                 "p_ref": round(p_est * 100, 1),
+                "fuente": source,
+                "n_casas": n_refs,
                 "roi_pct": round(roi * 100, 1),
+                "nivel": tier_code,
                 "delta_pts": round(alt_delta, 2),
                 "kelly_pct": round(effective_stake_f * 100, 2),
             })
