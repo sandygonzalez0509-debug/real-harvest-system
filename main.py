@@ -1,19 +1,14 @@
 """
-Real Harvest Radar V3.3 ÉLITE — Motor +EV / ROI para Hard Rock Bet (Florida)
-Evolución V3.3 (Costo $0 extra en API):
-  1. Modo Turbo en Horas Pico (Calendario Inteligente ET):
-     - Escanea cada 8 min en horas pico de reportes de lesiones/alineaciones SOLO deportes con juegos <= 3.5h
-     - Mantiene 30 min en horario normal y 90 min en madrugada (ahorro de créditos inteligente)
-  2. Interpolación de Medios Puntos (Alt-Line Pricing):
-     - Calcula probabilidad justa exacta con distribución Normal calibrada por deporte (NBA, NCAAB, NCAAW, NFL, NCAAF)
-     - Captura desfases de 0.5 a 3.5 pts cuando el mercado sharp se mueve y Hard Rock Bet queda rezagado
-     - Guardia automática en números clave de NFL/NCAAF (3 y 7) y exclusión de deportes de goles (NHL/Fútbol)
-  3. Auditoría Obligatoria RAG (92 libros en Pinecone):
-     - Aprobación explícita de la biblioteca con contexto Sharp completo (Micro +1.0%, Base/Alto/Élite y cuotas 3.50+)
-  4. Núcleo V3.2 ÉLITE intacto:
-     - De-vig Power Method + Escuadra Multi-Sharp + Consenso normalizado (suma 1.0)
-     - Reloj fresco por deporte + sincronización de snapshots + matemática exacta de Push
-     - Pre-filtro gratuito (/sports y /events) + confirmación real Telegram + Health Watchdog 24/7
+Real Harvest Radar V3.4 ÉLITE — Motor +EV / ROI para Hard Rock Bet (Florida)
+Evolución V3.4 (Precisión + Expansión a -140 y Mitades/Cuartos, sin Player Props):
+  1. Cuotas hasta -140 (decimal >= 1.714) aplicadas en scan_event + piso de ROI escalonado
+     en cuotas cargadas (-120 a -140) para proteger margen y evitar extremos como -300.
+  2. Mercados de Mitades y Cuartos (1H, 2H, Q1, Q2) habilitados y validados en valid_market,
+     excluyendo estrictamente cualquier mercado de player props.
+  3. Candados de precisión en tramos cortos (frescura y desfase más estrictos), acumulación
+     de exposición por partido completo (juego + mitades/cuartos) y columnas de seguimiento
+     (resultado, clv_cuota) en CSV.
+  4. Auditoría Obligatoria RAG (92 libros en Pinecone) y núcleo V3.3 ÉLITE intactos.
 """
 import os
 import json
@@ -177,7 +172,18 @@ SPORTS = [
     if s.strip()
 ]
 
-MARKETS = os.getenv("MARKETS", "h2h,spreads,totals")
+DEFAULT_MARKETS = (
+    "h2h,spreads,totals,"
+    "h2h_h1,spreads_h1,totals_h1,"
+    "h2h_h2,spreads_h2,totals_h2,"
+    "h2h_q1,spreads_q1,totals_q1,"
+    "h2h_q2,spreads_q2,totals_q2"
+)
+MARKETS = os.getenv("MARKETS", DEFAULT_MARKETS)
+
+PERIOD_MARKET_PREFIXES = ("h2h_h1", "spreads_h1", "totals_h1", "h2h_h2", "spreads_h2", "totals_h2", "h2h_q1", "spreads_q1", "totals_q1", "h2h_q2", "spreads_q2", "totals_q2")
+BLOCKED_MARKET_PREFIXES = ("player_", "batter_", "pitcher_", "goalscorer_", "anytime_td")
+
 CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "1800"))
 PEAK_INTERVAL = int(os.getenv("PEAK_INTERVAL", "480"))
 QUIET_INTERVAL = int(os.getenv("QUIET_INTERVAL", "5400"))
@@ -192,6 +198,8 @@ QUIET_END_ET = float(os.getenv("QUIET_END_ET", "9.0"))
 HOURS_AHEAD = int(os.getenv("HOURS_AHEAD", "24"))
 MAX_AGE_SEC = int(os.getenv("MAX_AGE_SEC", "300"))
 MAX_SKEW_SEC = int(os.getenv("MAX_SKEW_SEC", "300"))
+PERIOD_MAX_AGE_SEC = int(os.getenv("PERIOD_MAX_AGE_SEC", "120"))
+PERIOD_MAX_SKEW_SEC = int(os.getenv("PERIOD_MAX_SKEW_SEC", "120"))
 SMART_SCHEDULING = os.getenv("SMART_SCHEDULING", "true").lower() == "true"
 
 TARGET_BOOKS = [b.strip() for b in os.getenv("TARGET_BOOKS", "hardrockbet_fl,hardrockbet").split(",") if b.strip()]
@@ -199,6 +207,7 @@ SHARP_BOOKS = [b.strip() for b in os.getenv("SHARP_BOOKS", "pinnacle,lowvig,beto
 REF_BOOKS = [b.strip() for b in os.getenv("REF_BOOKS", "draftkings,fanduel,betmgm,williamhill_us").split(",") if b.strip()]
 
 MIN_ROI = float(os.getenv("MIN_ROI", "0.01"))
+HEAVY_ODDS_ROI_BUFFER = float(os.getenv("HEAVY_ODDS_ROI_BUFFER", "0.005"))
 BASE_ROI = float(os.getenv("BASE_ROI", "0.035"))
 HIGH_ROI = float(os.getenv("HIGH_ROI", "0.10"))
 ELITE_ROI = float(os.getenv("ELITE_ROI", "0.18"))
@@ -209,7 +218,8 @@ DEVIG_METHOD = os.getenv("DEVIG_METHOD", "power").lower()
 MIN_OVERROUND = float(os.getenv("MIN_OVERROUND", "1.0"))
 MAX_OVERROUND = float(os.getenv("MAX_OVERROUND", "1.15"))
 MIN_REF_BOOKS = int(os.getenv("MIN_REF_BOOKS", "3"))
-MIN_DEC_ODDS = float(os.getenv("MIN_DEC_ODDS", "1.833"))
+# -140 americano equivale a 1.7143 decimal; -300 equivale a 1.3333
+MIN_DEC_ODDS = float(os.getenv("MIN_DEC_ODDS", "1.714"))
 MAX_REF_SPREAD = float(os.getenv("MAX_REF_SPREAD", "0.035"))
 MAX_SHARP_GAP = float(os.getenv("MAX_SHARP_GAP", "0.04"))
 MAX_DEC_ODDS = float(os.getenv("MAX_DEC_ODDS", "0"))
@@ -243,19 +253,19 @@ DAILY_CREDIT_BUDGET = int(os.getenv("DAILY_CREDIT_BUDGET", "0"))
 ALERT_TTL_SEC = int(os.getenv("ALERT_TTL_SEC", "3600"))
 REALERT_ROI_DELTA = float(os.getenv("REALERT_ROI_DELTA", "0.02"))
 WATCHDOG_SEC = int(os.getenv("WATCHDOG_SEC", "900"))
-LOG_FILE = os.getenv("LOG_FILE", "senales_v33.csv")
+LOG_FILE = os.getenv("LOG_FILE", "senales_v34.csv")
 MAX_LOG_BYTES = int(os.getenv("MAX_LOG_BYTES", "50000000"))
 
 CSV_COLUMNS = [
     "hora_utc", "event_id", "deporte", "juego", "inicio", "mercado",
     "seleccion", "linea", "alt_delta", "casa", "cuota_dec", "p_imp",
     "p_ref", "q_push", "p_req_min", "roi", "nivel", "fuente", "n_casas",
-    "edad_seg", "stake_pct", "alertada",
+    "edad_seg", "stake_pct", "alertada", "resultado", "clv_cuota",
 ]
 
 STATE = {
     "status": "running",
-    "version": "V3.3-ELITE-TURBO",
+    "version": "V3.4-ELITE-TURBO",
     "schedule_mode": "INIT",
     "last_scan_utc": None,
     "credits_left": None,
@@ -290,6 +300,27 @@ SCANNER_THREAD = None
 SQRT2 = math.sqrt(2.0)
 
 TIER_ICONS = {"micro": "🌱", "base": "🌾", "alto": "⚡", "elite": "🔥"}
+
+
+def is_period_market(mkey: str) -> bool:
+    return any(mkey.startswith(p) for p in PERIOD_MARKET_PREFIXES)
+
+
+def market_family(mkey: str) -> str:
+    if mkey == "h2h" or mkey.startswith("h2h_"):
+        return "h2h"
+    if mkey == "totals" or mkey.startswith("totals_"):
+        return "totals"
+    if mkey == "spreads" or mkey.startswith("spreads_"):
+        return "spreads"
+    return ""
+
+
+def required_roi_for_odds(dec_odds: float) -> float:
+    # Cuotas más cargadas que -120 (dec < 1.8333) piden margen extra sobre MIN_ROI
+    if dec_odds < 1.8333:
+        return MIN_ROI + HEAVY_ODDS_ROI_BUFFER
+    return MIN_ROI
 
 
 def esc(val) -> str:
@@ -350,12 +381,13 @@ def parse_iso(ts: str):
         return None
 
 
-def is_fresh(ts_str: str, now_utc: datetime) -> tuple[bool, int, datetime | None]:
+def is_fresh(ts_str: str, now_utc: datetime, max_age_override: int | None = None) -> tuple[bool, int, datetime | None]:
     dt = parse_iso(ts_str)
     if dt is None:
         return False, 999999, None
     age = int((now_utc - dt).total_seconds())
-    return (-30 <= age <= MAX_AGE_SEC), max(0, age), dt
+    limit_age = max_age_override if max_age_override is not None else MAX_AGE_SEC
+    return (-30 <= age <= limit_age), max(0, age), dt
 
 
 def get_schedule_profile(now_utc: datetime) -> tuple[str, int]:
@@ -442,6 +474,13 @@ def outcome_key(o: dict) -> tuple[str, float | None]:
 
 def valid_market(m: dict) -> bool:
     try:
+        kind = m.get("key", "")
+        if not kind or any(kind.startswith(bp) for bp in BLOCKED_MARKET_PREFIXES):
+            return False
+        fam = market_family(kind)
+        if not fam:
+            return False
+
         outs = m["outcomes"]
         if len(outs) < 2:
             return False
@@ -458,18 +497,17 @@ def valid_market(m: dict) -> bool:
         ):
             return False
 
-        kind = m["key"]
-        if kind == "h2h":
+        if fam == "h2h":
             return len(outs) in (2, 3) and all(pt is None for _, pt in keys)
         if len(outs) != 2:
             return False
-        if kind == "totals":
+        if fam == "totals":
             return (
                 {name for name, _ in keys} == {"Over", "Under"}
                 and all(pt is not None for _, pt in keys)
                 and math.isclose(keys[0][1], keys[1][1], abs_tol=1e-9)
             )
-        if kind == "spreads":
+        if fam == "spreads":
             return (
                 keys[0][0] != keys[1][0]
                 and all(pt is not None for _, pt in keys)
@@ -512,7 +550,8 @@ def fair_probs(market: dict) -> dict:
 
 
 def estimate_push_prob(mkey: str, point) -> float | None:
-    if mkey not in ("spreads", "totals"):
+    fam = market_family(mkey)
+    if fam not in ("spreads", "totals"):
         return 0.0
     if point is None or isinstance(point, bool) or not isinstance(point, (int, float)):
         return None
@@ -520,12 +559,21 @@ def estimate_push_prob(mkey: str, point) -> float | None:
         return None
     if math.isclose(abs(point) % 1.0, 0.5, abs_tol=1e-9):
         return 0.0
-    return PUSH_PROB_SPREAD if mkey == "spreads" else PUSH_PROB_TOTAL
+    scale = 0.65 if is_period_market(mkey) else 1.0
+    base_push = PUSH_PROB_SPREAD if fam == "spreads" else PUSH_PROB_TOTAL
+    return base_push * scale
 
 
-def calc_metrics_and_kelly(p_cond: float, decimal_odds: float, q_push: float = 0.0, factor: float = 1.0) -> tuple[float, float, float]:
+def calc_metrics_and_kelly(
+    p_cond: float,
+    decimal_odds: float,
+    q_push: float = 0.0,
+    factor: float = 1.0,
+    roi_floor: float | None = None,
+) -> tuple[float, float, float]:
+    floor_val = MIN_ROI if roi_floor is None else roi_floor
     roi = (1.0 - q_push) * ((p_cond * decimal_odds) - 1.0)
-    p_req = (1.0 + (MIN_ROI / (1.0 - q_push))) / decimal_odds
+    p_req = (1.0 + (floor_val / (1.0 - q_push))) / decimal_odds
     b = decimal_odds - 1.0
     if b <= 0 or not (0.0 < p_cond < 1.0) or roi <= 0:
         return roi, p_req, 0.0
@@ -690,7 +738,11 @@ def get_upcoming_starts(sport: str, now_utc: datetime, is_turbo: bool = False) -
 
 def fetch_odds(sport: str, now_utc: datetime) -> list[dict]:
     books = list(dict.fromkeys(TARGET_BOOKS + SHARP_BOOKS + REF_BOOKS))[:10]
-    markets_list = list(dict.fromkeys(m.strip() for m in MARKETS.split(",") if m.strip()))
+    markets_list = [
+        m.strip()
+        for m in dict.fromkeys(m.strip() for m in MARKETS.split(",") if m.strip())
+        if not any(m.strip().startswith(bp) for bp in BLOCKED_MARKET_PREFIXES)
+    ]
     expected_cost = len(markets_list) * math.ceil(len(books) / 10)
     return api_get(
         f"/sports/{sport}/odds",
@@ -750,6 +802,11 @@ def _sharp_label(keys: list[str], method_tag: str) -> str:
 
 def build_reference_map(sport: str, tmarket: dict, target_dt: datetime, books: dict, now_utc: datetime) -> dict:
     mkey = tmarket["key"]
+    fam = market_family(mkey)
+    is_period = is_period_market(mkey)
+    age_limit = PERIOD_MAX_AGE_SEC if is_period else MAX_AGE_SEC
+    skew_limit = PERIOD_MAX_SKEW_SEC if is_period else MAX_SKEW_SEC
+
     wanted = {outcome_key(o) for o in tmarket["outcomes"]}
     wanted_names = {name for name, _ in wanted}
     target_pt_by_name = {name: pt for name, pt in wanted}
@@ -769,10 +826,10 @@ def build_reference_map(sport: str, tmarket: dict, target_dt: datetime, books: d
             if m.get("key") != mkey or not valid_market(m):
                 continue
             r_ts = m.get("last_update") or b.get("last_update")
-            fresh_r, _, r_dt = is_fresh(r_ts, now_utc)
+            fresh_r, _, r_dt = is_fresh(r_ts, now_utc, max_age_override=age_limit)
             if not fresh_r or r_dt is None:
                 continue
-            if abs((r_dt - target_dt).total_seconds()) > MAX_SKEW_SEC:
+            if abs((r_dt - target_dt).total_seconds()) > skew_limit:
                 STATE["skew_rejected"] += 1
                 continue
 
@@ -785,7 +842,8 @@ def build_reference_map(sport: str, tmarket: dict, target_dt: datetime, books: d
                     break
             elif (
                 ALT_LINE_ENABLED
-                and mkey in ("spreads", "totals")
+                and not is_period
+                and fam in ("spreads", "totals")
                 and {name for name, _ in m_keys} == wanted_names
             ):
                 probs = fair_probs(m)
@@ -799,7 +857,7 @@ def build_reference_map(sport: str, tmarket: dict, target_dt: datetime, books: d
                     if pt_ref is None or pt_tgt is None:
                         valid_proj = False
                         break
-                    p_alt = interpolate_alt_prob(sport, mkey, name, p_ref, pt_ref, pt_tgt)
+                    p_alt = interpolate_alt_prob(sport, fam, name, p_ref, pt_ref, pt_tgt)
                     if p_alt is None:
                         valid_proj = False
                         break
@@ -893,12 +951,16 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
     target_book = books[target_key]
     for tmarket in target_book.get("markets", []):
         mkey = tmarket.get("key", "")
+        fam = market_family(mkey)
+        is_period = is_period_market(mkey)
+        age_limit = PERIOD_MAX_AGE_SEC if is_period else MAX_AGE_SEC
+
         if not valid_market(tmarket):
             STATE["incomplete_rejected"] += 1
             continue
 
         t_ts = tmarket.get("last_update") or target_book.get("last_update")
-        fresh_t, age_t, target_dt = is_fresh(t_ts, now_utc)
+        fresh_t, age_t, target_dt = is_fresh(t_ts, now_utc, max_age_override=age_limit)
         if not fresh_t or target_dt is None:
             STATE["stale_rejected"] += 1
             continue
@@ -912,6 +974,10 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             if isinstance(O, bool) or not isinstance(O, (int, float)) or not math.isfinite(O) or O <= 1.0:
                 continue
 
+            # Límite de cuota negativa (ej. -140 -> 1.714 decimal)
+            if MIN_DEC_ODDS > 0 and O < MIN_DEC_ODDS:
+                continue
+
             key_out = outcome_key(o)
             ref = references.get(key_out)
             if ref is None:
@@ -922,10 +988,12 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             if q_push is None:
                 continue
 
+            roi_floor_eff = required_roi_for_odds(O)
             is_longshot = O >= LONGSHOT_ODDS
-            effective_k_factor = k_factor * (LONGSHOT_KELLY if is_longshot else 1.0)
+            period_factor = 0.85 if is_period else 1.0
+            effective_k_factor = k_factor * period_factor * (LONGSHOT_KELLY if is_longshot else 1.0)
             p_imp = 1.0 / O
-            roi, p_req, stake_f = calc_metrics_and_kelly(p_est, O, q_push, effective_k_factor)
+            roi, p_req, stake_f = calc_metrics_and_kelly(p_est, O, q_push, effective_k_factor, roi_floor=roi_floor_eff)
             if p_req > 1.0 or roi < NEAR_MISS_ROI:
                 continue
 
@@ -937,7 +1005,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             tier_label, tier_code = classify_tier(roi)
             blocked_longshot = (MAX_DEC_ODDS > 0) and (O > MAX_DEC_ODDS)
 
-            if roi < MIN_ROI:
+            if roi < roi_floor_eff:
                 STATE["near_misses"] += 1
                 log_row({
                     "hora_utc": now_utc.isoformat(timespec="seconds"),
@@ -962,6 +1030,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                     "edad_seg": age_t,
                     "stake_pct": round(effective_stake_f, 4),
                     "alertada": False,
+                    "resultado": "",
+                    "clv_cuota": "",
                 })
                 continue
 
@@ -970,7 +1040,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 continue
 
             if o.get("point") is not None:
-                linea_str = f" {o['point']:g}" if mkey == "totals" else f" {o['point']:+g}"
+                linea_str = f" {o['point']:g}" if fam == "totals" else f" {o['point']:+g}"
             else:
                 linea_str = ""
             cuota_am = f"+{round((O - 1) * 100)}" if O >= 2.0 else f"{round(-100 / (O - 1))}"
@@ -1016,6 +1086,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 "edad_seg": age_t,
                 "stake_pct": round(effective_stake_f, 4),
                 "alertada": aprobada_rag,
+                "resultado": "",
+                "clv_cuota": "",
             })
 
             if not aprobada_rag:
@@ -1030,9 +1102,13 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             if not should_alert(sig, O, roi):
                 continue
 
-            ventaja_sobre_piso = roi - MIN_ROI
+            ventaja_sobre_piso = roi - roi_floor_eff
             monto_str = f" (${BANKROLL * effective_stake_f:,.2f})" if BANKROLL > 0 else ""
             notas = []
+            if roi_floor_eff > MIN_ROI:
+                notas.append(f"⚖️ Cuota cargada: piso exigido ajustado a {roi_floor_eff:+.1%}.")
+            if is_period:
+                notas.append(f"⏱️ Tramo corto (mitad/cuarto): frescura estricta ({age_limit}s) y Kelly 0.85x.")
             if alt_delta > 0:
                 notas.append(
                     f"📐 Alt-Line Pricing (Δ{alt_delta:g} pts): Hard Rock rezagado frente a la línea real "
@@ -1067,8 +1143,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 f"<b>{esc(juego_str)}</b> ({esc(sport)})\n"
                 f"• Mercado: {esc(mkey.upper())} → <b>{esc(o['name'])}{esc(linea_str)}</b>\n"
                 f"• Ejecución: <b>{esc(target_key)}</b> @ <b>{cuota_am}</b> (dec {O:.2f} | hace {age_t}s)\n"
-                f"• Probabilidades: p_imp HRB <b>{p_imp:.1%}</b> | p_ref <b>{p_est:.1%}</b> ({esc(source)}, {n_refs}) | p_req({MIN_ROI:+.1%}) <b>{p_req:.1%}</b>\n"
-                f"• ROI real estimado: <b>{roi:+.1%}</b> (<b>{ventaja_sobre_piso:+.1%}</b> sobre piso mínimo)\n"
+                f"• Probabilidades: p_imp HRB <b>{p_imp:.1%}</b> | p_ref <b>{p_est:.1%}</b> ({esc(source)}, {n_refs}) | p_req({roi_floor_eff:+.1%}) <b>{p_req:.1%}</b>\n"
+                f"• ROI real estimado: <b>{roi:+.1%}</b> (<b>{ventaja_sobre_piso:+.1%}</b> sobre piso exigido)\n"
                 f"• Stake guía (0.25x Kelly): <b>{effective_stake_f:.2%}</b>{monto_str}{nota_txt}"
             )
 
@@ -1212,7 +1288,7 @@ def scanner_loop():
     API_BLOCK_UNTIL = 0.0
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.3 ÉLITE</b> activo\n"
+        f"🚀 <b>Real Harvest Radar V3.4 ÉLITE</b> activo\n"
         f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro 92 Libros: <b>OBLIGATORIO</b>\n"
         f"Turbo Pico: <b>{PEAK_INTERVAL // 60} min</b> | Normal: <b>{CHECK_INTERVAL // 60} min</b> | Ahorro: <b>{QUIET_INTERVAL // 60} min</b> (Modo: <b>{mode_now}</b>)\n"
         f"Escalones: 🌱 <b>{MIN_ROI:.1%}</b> | 🌾 <b>{BASE_ROI:.1%}</b> | ⚡ <b>{HIGH_ROI:.0%}</b> | 🔥 <b>{ELITE_ROI:.0%}+</b> | Tope guía: <b>{MAX_STAKE_PCT:.0%}</b> / partido <b>{MAX_EVENT_PCT:.0%}</b>"
