@@ -8,7 +8,8 @@ Evolución V3.4 (Precisión + Expansión a -140 y Mitades/Cuartos, sin Player Pr
   3. Candados de precisión en tramos cortos (frescura y desfase más estrictos), acumulación
      de exposición por partido completo (juego + mitades/cuartos) y columnas de seguimiento
      (resultado, clv_cuota) en CSV.
-  4. Auditoría Obligatoria RAG (92 libros en Pinecone) y núcleo V3.3 ÉLITE intactos.
+  4. Respaldo automático en fetch_odds ante HTTP 422, Auditoría Obligatoria RAG (92 libros
+     en Pinecone) y núcleo V3.3 ÉLITE intactos.
 """
 import os
 import json
@@ -743,18 +744,67 @@ def fetch_odds(sport: str, now_utc: datetime) -> list[dict]:
         for m in dict.fromkeys(m.strip() for m in MARKETS.split(",") if m.strip())
         if not any(m.strip().startswith(bp) for bp in BLOCKED_MARKET_PREFIXES)
     ]
+    base_params = {
+        "bookmakers": ",".join(books),
+        "oddsFormat": "decimal",
+        "commenceTimeFrom": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "commenceTimeTo": (now_utc + timedelta(hours=HOURS_AHEAD)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
     expected_cost = len(markets_list) * math.ceil(len(books) / 10)
-    return api_get(
-        f"/sports/{sport}/odds",
-        {
-            "bookmakers": ",".join(books),
-            "markets": ",".join(markets_list),
-            "oddsFormat": "decimal",
-            "commenceTimeFrom": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "commenceTimeTo": (now_utc + timedelta(hours=HOURS_AHEAD)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        },
-        expected_cost=expected_cost,
-    )
+
+    try:
+        return api_get(
+            f"/sports/{sport}/odds",
+            dict(base_params, markets=",".join(markets_list)),
+            expected_cost=expected_cost,
+        )
+    except urllib.error.HTTPError as e:
+        if e.code != 422 or len(markets_list) <= 1:
+            raise
+
+        # Respaldo automático ante HTTP 422: rescata mercados válidos individualmente
+        merged_by_id: dict[str, dict] = {}
+        any_success = False
+
+        for mk in markets_list:
+            try:
+                part_events = api_get(
+                    f"/sports/{sport}/odds",
+                    dict(base_params, markets=mk),
+                    expected_cost=math.ceil(len(books) / 10),
+                )
+                any_success = True
+                for ev in part_events or []:
+                    eid = ev.get("id")
+                    if not eid:
+                        continue
+                    if eid not in merged_by_id:
+                        merged_by_id[eid] = dict(ev, bookmakers=[])
+                    existing_bks = {b["key"]: b for b in merged_by_id[eid]["bookmakers"]}
+                    for b in ev.get("bookmakers", []):
+                        bkey = b.get("key")
+                        if not bkey:
+                            continue
+                        if bkey not in existing_bks:
+                            new_b = dict(b, markets=list(b.get("markets", [])))
+                            merged_by_id[eid]["bookmakers"].append(new_b)
+                            existing_bks[bkey] = new_b
+                        else:
+                            existing_mkts = {m.get("key") for m in existing_bks[bkey].get("markets", [])}
+                            for m in b.get("markets", []):
+                                if m.get("key") not in existing_mkts:
+                                    existing_bks[bkey]["markets"].append(m)
+                                    existing_mkts.add(m.get("key"))
+            except urllib.error.HTTPError as sub_e:
+                if sub_e.code == 422:
+                    continue
+                if any_success:
+                    break
+                raise
+
+        if any_success:
+            return list(merged_by_id.values())
+        raise
 
 
 def log_row(row: dict):
