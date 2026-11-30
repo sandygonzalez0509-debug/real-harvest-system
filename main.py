@@ -183,17 +183,18 @@ QUIET_END_ET = float(os.getenv("QUIET_END_ET", "9.0"))
 
 HOURS_AHEAD = int(os.getenv("HOURS_AHEAD", "24"))
 MAX_AGE_SEC = int(os.getenv("MAX_AGE_SEC", "300"))
-MAX_SKEW_SEC = int(os.getenv("MAX_SKEW_SEC", "120"))
+MAX_SKEW_SEC = int(os.getenv("MAX_SKEW_SEC", "300"))
 SMART_SCHEDULING = os.getenv("SMART_SCHEDULING", "true").lower() == "true"
 
 TARGET_BOOKS = [b.strip() for b in os.getenv("TARGET_BOOKS", "hardrockbet_fl,hardrockbet").split(",") if b.strip()]
 SHARP_BOOKS = [b.strip() for b in os.getenv("SHARP_BOOKS", "pinnacle,lowvig,betonlineag,betfair_ex_eu").split(",") if b.strip()]
 REF_BOOKS = [b.strip() for b in os.getenv("REF_BOOKS", "draftkings,fanduel,betmgm,williamhill_us").split(",") if b.strip()]
 
-MIN_ROI = float(os.getenv("MIN_ROI", "0.035"))
+MIN_ROI = float(os.getenv("MIN_ROI", "0.01"))
+BASE_ROI = float(os.getenv("BASE_ROI", "0.035"))
 HIGH_ROI = float(os.getenv("HIGH_ROI", "0.10"))
 ELITE_ROI = float(os.getenv("ELITE_ROI", "0.18"))
-NEAR_MISS_ROI = float(os.getenv("NEAR_MISS_ROI", "0.03"))
+NEAR_MISS_ROI = float(os.getenv("NEAR_MISS_ROI", "0.005"))
 SUSPECT_ROI = float(os.getenv("SUSPECT_ROI", "0.45"))
 
 DEVIG_METHOD = os.getenv("DEVIG_METHOD", "power").lower()
@@ -280,7 +281,7 @@ HEARTBEAT_MONO = time.monotonic()
 SCANNER_THREAD = None
 SQRT2 = math.sqrt(2.0)
 
-TIER_ICONS = {"base": "🌾", "alto": "⚡", "elite": "🔥"}
+TIER_ICONS = {"micro": "🌱", "base": "🌾", "alto": "⚡", "elite": "🔥"}
 
 
 def esc(val) -> str:
@@ -292,17 +293,22 @@ def classify_tier(roi: float) -> tuple[str, str]:
         return "🔥 NIVEL ÉLITE (+18%+)", "elite"
     if roi >= HIGH_ROI:
         return "⚡ NIVEL ALTO (+10% a +17.9%)", "alto"
-    return "🌾 NIVEL BASE (+3.5% a +9.9% — Mínimo Radar)", "base"
+    if roi >= BASE_ROI:
+        return "🌾 NIVEL BASE (+3.5% a +9.9%)", "base"
+    return "🌱 NIVEL MICRO (+1.0% a +3.4% — Compuesto)", "micro"
 
 
 def format_cycle_summary(cycle_hits: list, mode_label: str) -> str:
     best = max(cycle_hits, key=lambda x: x["roi"])
+    n_micro = sum(1 for x in cycle_hits if x["tier_code"] == "micro")
     n_base = sum(1 for x in cycle_hits if x["tier_code"] == "base")
     n_alto = sum(1 for x in cycle_hits if x["tier_code"] == "alto")
     n_elite = sum(1 for x in cycle_hits if x["tier_code"] == "elite")
     n_alt = sum(1 for x in cycle_hits if x.get("is_alt"))
 
     dist_parts = []
+    if n_micro > 0:
+        dist_parts.append(f"🌱 Micro (1.0%–3.4%): <b>{n_micro}</b>")
     if n_base > 0:
         dist_parts.append(f"🌾 Base (3.5%–9.9%): <b>{n_base}</b>")
     if n_alto > 0:
@@ -314,7 +320,7 @@ def format_cycle_summary(cycle_hits: list, mode_label: str) -> str:
 
     total = len(cycle_hits)
     cuota_word = "cuota aprobada" if total == 1 else "cuotas aprobadas"
-    best_icon = TIER_ICONS.get(best["tier_code"], "🌾")
+    best_icon = TIER_ICONS.get(best["tier_code"], "🌱")
     dist_line = " | ".join(dist_parts)
 
     return (
@@ -1004,7 +1010,6 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 print(f"[RAG VETO] {juego_str} | {mkey.upper()} {o['name']}{linea_str} @ {cuota_am} (ROI {roi:+.1%}) -> {auditoria.get('resumen')}")
                 continue
 
-
             if roi > STATE["max_roi_seen"]:
                 STATE["max_roi_seen"] = round(roi, 4)
 
@@ -1197,7 +1202,7 @@ def scanner_loop():
         f"🚀 <b>Real Harvest Radar V3.3 ÉLITE</b> activo\n"
         f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro 92 Libros: <b>OBLIGATORIO</b>\n"
         f"Turbo Pico: <b>{PEAK_INTERVAL // 60} min</b> | Normal: <b>{CHECK_INTERVAL // 60} min</b> | Ahorro: <b>{QUIET_INTERVAL // 60} min</b> (Modo: <b>{mode_now}</b>)\n"
-        f"Escalones: 🌾 <b>{MIN_ROI:.1%}</b> | ⚡ <b>{HIGH_ROI:.0%}</b> | 🔥 <b>{ELITE_ROI:.0%}+</b> | Tope guía: <b>{MAX_STAKE_PCT:.0%}</b> / partido <b>{MAX_EVENT_PCT:.0%}</b>"
+        f"Escalones: 🌱 <b>{MIN_ROI:.1%}</b> | 🌾 <b>{BASE_ROI:.1%}</b> | ⚡ <b>{HIGH_ROI:.0%}</b> | 🔥 <b>{ELITE_ROI:.0%}+</b> | Tope guía: <b>{MAX_STAKE_PCT:.0%}</b> / partido <b>{MAX_EVENT_PCT:.0%}</b>"
     )
     quota_alerted = {"sent": False}
     while not STOP.is_set():
