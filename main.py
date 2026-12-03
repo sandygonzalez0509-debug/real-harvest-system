@@ -1,16 +1,20 @@
 """
-Real Harvest Radar V3.4 ÉLITE — Motor +EV / ROI para Hard Rock Bet (Florida)
-Evolución V3.4 (Precisión + Expansión a -140 y Mitades/Cuartos, sin Player Props):
-  1. Cuotas hasta -140 (decimal >= 1.714) aplicadas en scan_event + piso de ROI escalonado
-     en cuotas cargadas (-120 a -140) para proteger margen y evitar extremos como -300.
-  2. Mercados de Mitades y Cuartos (1H, 2H, Q1, Q2) habilitados y validados en valid_market,
-     excluyendo estrictamente cualquier mercado de player props.
-  3. Candados de precisión en tramos cortos (frescura y desfase más estrictos), acumulación
-     de exposición por partido completo (juego + mitades/cuartos) y columnas de seguimiento
-     (resultado, clv_cuota) en CSV.
-  4. Respaldo automático en fetch_odds ante HTTP 422, Auditoría Obligatoria RAG (92 libros
-     en Pinecone) y núcleo V3.3 ÉLITE intactos.
+Real Harvest Radar V3.5.1 ÉLITE — Motor +EV / ROI / CLV Dinámico para Hard Rock Bet (Florida)
+
+Mejoras integradas sobre el núcleo V3.4 ÉLITE:
+  1. Umbrales calibrados: MICRO +2.5% | BASE +3.5% | ALTO +8.0% | ÉLITE +18.0%
+     + piso escalonado en cuotas cargadas (-120 a -140) y exclusión estricta de player props.
+  2. Filtro de Confirmación Sharp obligatorio ANTES de auditar con RAG (92 libros),
+     ahorrando tokens de OpenAI/Pinecone en señales sin respaldo de mercado.
+  3. Motor automático de CLV: registra cada señal abierta, captura la línea de cierre
+     en la ventana previa al inicio del partido y calcula CLV (probabilidad sin vigorish
+     y ventaja relativa de precio), sincronizando también el CSV.
+  4. Kelly Dinámico condicionado por historial de CLV por perfil (deporte + familia de
+     mercado + nivel + fuente), actuando al alcanzar muestra mínima y respetando topes.
+  5. Persistencia real en Render vía DATA_DIR (SQLite en modo WAL + CSV) y endpoint
+     HTTP /stats con métricas de CLV por perfil.
 """
+
 import os
 import json
 import time
@@ -20,6 +24,7 @@ import html
 import gzip
 import random
 import signal
+import sqlite3
 import threading
 import statistics
 import urllib.request
@@ -30,7 +35,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from openai import OpenAI
 from pinecone import Pinecone
 
-# --- LLAVES DESDE VARIABLES DE ENTORNO (Render -> Environment) ---
+# =============================================================================
+# CONFIGURACIÓN DESDE VARIABLES DE ENTORNO (Render)
+# =============================================================================
 ODDS_API_KEY = (os.getenv("ODDS_API_KEY") or "").strip()
 OPENAI_API_KEY = (os.getenv("OPENAI_API_KEY") or "").strip()
 PINECONE_API_KEY = (os.getenv("PINECONE_API_KEY") or "").strip()
@@ -40,7 +47,15 @@ TELEGRAM_CHAT_ID = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
 PINECONE_INDEX_NAME = (os.getenv("PINECONE_INDEX") or "rh-vectors-1024-v1").strip()
 PINECONE_NAMESPACE = (os.getenv("PINECONE_NAMESPACE") or "rh-te3small-1024-v1").strip()
 
-# Inicialización segura del Cerebro RAG (92 libros)
+# --- PERSISTENCIA EN RENDER ---
+# Monta un Persistent Disk en Render (ej. /var/data) y define DATA_DIR=/var/data
+DATA_DIR = (os.getenv("DATA_DIR") or ".").strip()
+LOG_FILE = os.getenv("LOG_FILE", os.path.join(DATA_DIR, "senales_v35.csv"))
+DB_FILE = os.getenv("DB_FILE", os.path.join(DATA_DIR, "real_harvest_v35.db"))
+
+# =============================================================================
+# INICIALIZACIÓN DE CLIENTES RAG (92 LIBROS)
+# =============================================================================
 oai_client = None
 rh_index = None
 
@@ -59,106 +74,15 @@ except Exception as e:
 
 AUDIT_CACHE = {}
 
-
-def auditar_con_biblioteca(alerta: dict) -> dict:
-    """Filtro obligatorio contra los 92 libros. Sin aprobación explícita, bloquea la señal."""
-    cache_key = (
-        f"{alerta.get('deporte')}|{alerta.get('mercado')}|"
-        f"{alerta.get('cuota_hrb')}|{alerta.get('roi_pct')}|"
-        f"{alerta.get('delta_pts')}|{alerta.get('fuente')}"
-    )
-    if cache_key in AUDIT_CACHE:
-        return AUDIT_CACHE[cache_key]
-
-    if oai_client is None or rh_index is None:
-        return {
-            "aprobada": False,
-            "resumen": "Bloqueada: motor RAG (OpenAI/Pinecone) no inicializado.",
-            "principio_clave": "Filtro Obligatorio 92 Libros",
-        }
-
-    try:
-        query_text = (
-            f"Auditoría +EV {alerta['deporte']} mercado {alerta['mercado']} "
-            f"cuota {alerta['cuota_hrb']} (dec {alerta.get('cuota_dec')}) "
-            f"ROI {alerta['roi_pct']}% nivel {alerta.get('nivel')} "
-            f"fuente {alerta.get('fuente')} ({alerta.get('n_casas')} casas) "
-            f"alt-line delta {alerta['delta_pts']} puntos gestión Kelly varianza"
-        )
-        emb_resp = oai_client.embeddings.create(
-            model="text-embedding-3-small",
-            input=query_text,
-            dimensions=1024,
-        )
-        res = rh_index.query(
-            vector=emb_resp.data[0].embedding,
-            top_k=6,
-            namespace=PINECONE_NAMESPACE,
-            include_metadata=True,
-        )
-        chunks = []
-        for match in getattr(res, "matches", []) or []:
-            meta = getattr(match, "metadata", None) or {}
-            txt = meta.get("text") or meta.get("chunk_text") or ""
-            if txt:
-                chunks.append(str(txt))
-
-        if not chunks:
-            return {
-                "aprobada": False,
-                "resumen": "Bloqueada: sin fragmentos de respaldo en los 92 libros.",
-                "principio_clave": "Evidencia RAG Requerida",
-            }
-
-        contexto_libros = "\n---\n".join(chunks)
-        prompt_sistema = (
-            "Eres el Auditor Cuantitativo de Real Harvest. Evalúa la señal matemática "
-            "usando únicamente los principios de los 92 libros adjuntos. Reconoce que "
-            "tanto el Nivel Micro (+1.0% a +3.4% ROI) como los escalones superiores "
-            "(+3.5% ROI en adelante) y cuotas largas (3.50+) son válidos para crecimiento "
-            "compuesto cuando la fuente sharp (Pinnacle/Multi-Sharp/Consenso) es limpia "
-            "y el Kelly es proporcional. Aprueba toda jugada con ventaja matemática real "
-            "(+EV) respaldada por la biblioteca; devuelve 'aprobada': false únicamente "
-            "si existe contradicción técnica grave sin respaldo. Responde estrictamente "
-            "en JSON con las claves: 'aprobada' (boolean), 'resumen' (máximo 2 líneas "
-            "técnicas y directas) y 'principio_clave' (ley o concepto de la biblioteca "
-            "que respalda el veredicto)."
-        )
-        chat_resp = oai_client.chat.completions.create(
-            model="gpt-4o",
-            temperature=0.1,
-            response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": prompt_sistema},
-                {
-                    "role": "user",
-                    "content": f"SEÑAL:\n{json.dumps(alerta, ensure_ascii=False)}\n\nBIBLIOTECA (92 LIBROS):\n{contexto_libros}",
-                },
-            ],
-        )
-        parsed = json.loads(chat_resp.choices[0].message.content)
-        result = {
-            "aprobada": bool(parsed.get("aprobada", False)),
-            "resumen": str(parsed.get("resumen", "Dictamen de biblioteca generado.")),
-            "principio_clave": str(parsed.get("principio_clave", "Valor Esperado (+EV)")),
-        }
-        AUDIT_CACHE[cache_key] = result
-        return result
-    except Exception as e:
-        print(f"Fallo auditoría RAG: {type(e).__name__}: {e}")
-        return {
-            "aprobada": False,
-            "resumen": f"Bloqueada por seguridad ({type(e).__name__}): sin validación de los 92 libros.",
-            "principio_clave": "Protección de Bankroll",
-        }
-
-
 try:
     from zoneinfo import ZoneInfo
     ET_TZ = ZoneInfo("America/New_York")
 except Exception:
     ET_TZ = timezone(timedelta(hours=-5))
 
+# =============================================================================
+# PARÁMETROS DEL SISTEMA
+# =============================================================================
 PORT = int(os.getenv("PORT", "10000"))
 API_BASE = "https://api.the-odds-api.com/v4"
 
@@ -182,7 +106,12 @@ DEFAULT_MARKETS = (
 )
 MARKETS = os.getenv("MARKETS", DEFAULT_MARKETS)
 
-PERIOD_MARKET_PREFIXES = ("h2h_h1", "spreads_h1", "totals_h1", "h2h_h2", "spreads_h2", "totals_h2", "h2h_q1", "spreads_q1", "totals_q1", "h2h_q2", "spreads_q2", "totals_q2")
+PERIOD_MARKET_PREFIXES = (
+    "h2h_h1", "spreads_h1", "totals_h1",
+    "h2h_h2", "spreads_h2", "totals_h2",
+    "h2h_q1", "spreads_q1", "totals_q1",
+    "h2h_q2", "spreads_q2", "totals_q2",
+)
 BLOCKED_MARKET_PREFIXES = ("player_", "batter_", "pitcher_", "goalscorer_", "anytime_td")
 
 CHECK_INTERVAL = int(os.getenv("CHECK_INTERVAL", "1800"))
@@ -207,26 +136,27 @@ TARGET_BOOKS = [b.strip() for b in os.getenv("TARGET_BOOKS", "hardrockbet_fl,har
 SHARP_BOOKS = [b.strip() for b in os.getenv("SHARP_BOOKS", "pinnacle,lowvig,betonlineag,betfair_ex_eu").split(",") if b.strip()]
 REF_BOOKS = [b.strip() for b in os.getenv("REF_BOOKS", "draftkings,fanduel,betmgm,williamhill_us").split(",") if b.strip()]
 
-MIN_ROI = float(os.getenv("MIN_ROI", "0.01"))
+# --- UMBRALES CALIBRADOS V3.5.1 ---
+MIN_ROI = float(os.getenv("MIN_ROI", "0.025"))          # MICRO +2.5%
 HEAVY_ODDS_ROI_BUFFER = float(os.getenv("HEAVY_ODDS_ROI_BUFFER", "0.005"))
-BASE_ROI = float(os.getenv("BASE_ROI", "0.035"))
-HIGH_ROI = float(os.getenv("HIGH_ROI", "0.10"))
-ELITE_ROI = float(os.getenv("ELITE_ROI", "0.18"))
-NEAR_MISS_ROI = float(os.getenv("NEAR_MISS_ROI", "0.005"))
+BASE_ROI = float(os.getenv("BASE_ROI", "0.035"))        # BASE +3.5%
+HIGH_ROI = float(os.getenv("HIGH_ROI", "0.080"))        # ALTO +8.0%
+ELITE_ROI = float(os.getenv("ELITE_ROI", "0.180"))      # ÉLITE +18.0%
+NEAR_MISS_ROI = float(os.getenv("NEAR_MISS_ROI", "0.015"))
 SUSPECT_ROI = float(os.getenv("SUSPECT_ROI", "0.45"))
 
 DEVIG_METHOD = os.getenv("DEVIG_METHOD", "power").lower()
 MIN_OVERROUND = float(os.getenv("MIN_OVERROUND", "1.0"))
 MAX_OVERROUND = float(os.getenv("MAX_OVERROUND", "1.15"))
 MIN_REF_BOOKS = int(os.getenv("MIN_REF_BOOKS", "3"))
-# -140 americano equivale a 1.7143 decimal; -300 equivale a 1.3333
-MIN_DEC_ODDS = float(os.getenv("MIN_DEC_ODDS", "1.714"))
+MIN_DEC_ODDS = float(os.getenv("MIN_DEC_ODDS", "1.714"))  # Hasta -140
 MAX_REF_SPREAD = float(os.getenv("MAX_REF_SPREAD", "0.035"))
 MAX_SHARP_GAP = float(os.getenv("MAX_SHARP_GAP", "0.04"))
 MAX_DEC_ODDS = float(os.getenv("MAX_DEC_ODDS", "0"))
 LONGSHOT_ODDS = float(os.getenv("LONGSHOT_ODDS", "6.0"))
 LONGSHOT_KELLY = float(os.getenv("LONGSHOT_KELLY", "0.5"))
 CONSENSUS_KELLY = float(os.getenv("CONSENSUS_KELLY", "0.5"))
+REQUIRE_SHARP_CONFIRM = os.getenv("REQUIRE_SHARP_CONFIRM", "true").lower() == "true"
 
 ALT_LINE_ENABLED = os.getenv("ALT_LINE_ENABLED", "true").lower() == "true"
 ALT_LINE_KELLY = float(os.getenv("ALT_LINE_KELLY", "0.70"))
@@ -249,32 +179,43 @@ MAX_STAKE_PCT = float(os.getenv("MAX_STAKE_PCT", "0.02"))
 MAX_EVENT_PCT = float(os.getenv("MAX_EVENT_PCT", "0.03"))
 MAX_TOTAL_PCT = float(os.getenv("MAX_TOTAL_PCT", "0.10"))
 
+# --- PARÁMETROS CLV + KELLY DINÁMICO ---
+CLV_ENABLED = os.getenv("CLV_ENABLED", "true").lower() == "true"
+CLV_CLOSE_WINDOW_MIN = int(os.getenv("CLV_CLOSE_WINDOW_MIN", "15"))
+CLV_MIN_SAMPLES = int(os.getenv("CLV_MIN_SAMPLES", "20"))
+CLV_MAX_BOOST = float(os.getenv("CLV_MAX_BOOST", "1.15"))
+CLV_MIN_PENALTY = float(os.getenv("CLV_MIN_PENALTY", "0.45"))
+
 MIN_CREDITS = int(os.getenv("MIN_CREDITS", "50"))
 DAILY_CREDIT_BUDGET = int(os.getenv("DAILY_CREDIT_BUDGET", "0"))
 ALERT_TTL_SEC = int(os.getenv("ALERT_TTL_SEC", "3600"))
 REALERT_ROI_DELTA = float(os.getenv("REALERT_ROI_DELTA", "0.02"))
 WATCHDOG_SEC = int(os.getenv("WATCHDOG_SEC", "900"))
-LOG_FILE = os.getenv("LOG_FILE", "senales_v34.csv")
 MAX_LOG_BYTES = int(os.getenv("MAX_LOG_BYTES", "50000000"))
 
 CSV_COLUMNS = [
     "hora_utc", "event_id", "deporte", "juego", "inicio", "mercado",
     "seleccion", "linea", "alt_delta", "casa", "cuota_dec", "p_imp",
     "p_ref", "q_push", "p_req_min", "roi", "nivel", "fuente", "n_casas",
-    "edad_seg", "stake_pct", "alertada", "resultado", "clv_cuota",
+    "edad_seg", "stake_pct", "kelly_clv_mult", "alertada", "resultado",
+    "cuota_cierre", "clv_cuota",
 ]
 
 STATE = {
     "status": "running",
-    "version": "V3.4-ELITE-TURBO",
+    "version": "V3.5.1-ELITE-CLV",
+    "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
     "credits_left": None,
     "credits_last": None,
     "daily_credits_spent": 0,
     "alerts_sent": 0,
+    "confirm_rejected": 0,
     "rag_blocked": 0,
     "alt_line_alerts": 0,
+    "clv_captured": 0,
+    "clv_avg_pct": 0.0,
     "near_misses": 0,
     "stale_rejected": 0,
     "skew_rejected": 0,
@@ -296,6 +237,7 @@ API_BLOCK_UNTIL = 0.0
 
 STOP = threading.Event()
 CSV_LOCK = threading.Lock()
+DB_LOCK = threading.Lock()
 HEARTBEAT_MONO = time.monotonic()
 SCANNER_THREAD = None
 SQRT2 = math.sqrt(2.0)
@@ -303,6 +245,389 @@ SQRT2 = math.sqrt(2.0)
 TIER_ICONS = {"micro": "🌱", "base": "🌾", "alto": "⚡", "elite": "🔥"}
 
 
+# =============================================================================
+# PERSISTENCIA (SQLite + SINCRONIZACIÓN CSV)
+# =============================================================================
+def init_db():
+    with DB_LOCK:
+        parent = os.path.dirname(os.path.abspath(DB_FILE))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        conn = sqlite3.connect(DB_FILE, timeout=30)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS signals (
+                    sig_id TEXT PRIMARY KEY,
+                    created_utc TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    deporte TEXT NOT NULL,
+                    juego TEXT NOT NULL,
+                    commence_utc TEXT NOT NULL,
+                    mercado TEXT NOT NULL,
+                    market_fam TEXT NOT NULL,
+                    seleccion TEXT NOT NULL,
+                    linea REAL,
+                    casa TEXT NOT NULL,
+                    cuota_entrada REAL NOT NULL,
+                    p_imp_entrada REAL NOT NULL,
+                    p_ref_entrada REAL NOT NULL,
+                    roi_entrada REAL NOT NULL,
+                    nivel TEXT NOT NULL,
+                    fuente TEXT NOT NULL,
+                    n_casas INTEGER NOT NULL,
+                    stake_pct REAL NOT NULL,
+                    kelly_clv_mult REAL NOT NULL,
+                    profile_key TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'OPEN',
+                    cuota_cierre REAL,
+                    p_cierre_novig REAL,
+                    clv_prob_pct REAL,
+                    clv_price_pct REAL,
+                    closed_utc TEXT
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_status_commence ON signals(status, commence_utc);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_signals_profile ON signals(profile_key, status);")
+            conn.commit()
+            cur = conn.execute("SELECT COUNT(*), AVG(clv_prob_pct) FROM signals WHERE status = 'CLOSED' AND clv_prob_pct IS NOT NULL")
+            tot_c, avg_c = cur.fetchone()
+            STATE["clv_captured"] = int(tot_c or 0)
+            STATE["clv_avg_pct"] = round(float(avg_c or 0.0) * 100.0, 2)
+            print(f"[DB] Inicializada → {DB_FILE} (CLV cerrados: {STATE['clv_captured']}, Prom: {STATE['clv_avg_pct']:+.2f}%)")
+        finally:
+            conn.close()
+
+
+def get_clv_stats_summary() -> dict:
+    try:
+        with DB_LOCK:
+            conn = sqlite3.connect(DB_FILE, timeout=15)
+            conn.row_factory = sqlite3.Row
+            try:
+                open_cnt = conn.execute("SELECT COUNT(*) AS c FROM signals WHERE status = 'OPEN'").fetchone()["c"]
+                rows = conn.execute("""
+                    SELECT profile_key,
+                           COUNT(*) AS n_closed,
+                           AVG(clv_prob_pct) AS avg_clv_prob,
+                           AVG(clv_price_pct) AS avg_clv_price
+                    FROM signals
+                    WHERE status = 'CLOSED' AND clv_prob_pct IS NOT NULL
+                    GROUP BY profile_key
+                    ORDER BY n_closed DESC, avg_clv_prob DESC
+                """).fetchall()
+            finally:
+                conn.close()
+
+        profiles = []
+        for r in rows:
+            pkey = r["profile_key"]
+            mult, _, _ = get_dynamic_kelly_multiplier(pkey)
+            profiles.append({
+                "profile_key": pkey,
+                "closed_samples": int(r["n_closed"] or 0),
+                "avg_clv_prob_pct": round(float(r["avg_clv_prob"] or 0.0) * 100.0, 2),
+                "avg_clv_price_pct": round(float(r["avg_clv_price"] or 0.0) * 100.0, 2),
+                "kelly_mult": mult,
+            })
+
+        return {
+            "version": STATE["version"],
+            "data_dir": DATA_DIR,
+            "clv_enabled": CLV_ENABLED,
+            "clv_min_samples": CLV_MIN_SAMPLES,
+            "open_signals": int(open_cnt or 0),
+            "total_closed": STATE["clv_captured"],
+            "overall_clv_prob_pct": STATE["clv_avg_pct"],
+            "profiles": profiles,
+        }
+    except Exception as e:
+        return {"error": f"{type(e).__name__}: {e}"}
+
+
+def make_profile_key(sport: str, fam: str, tier_code: str, source: str) -> str:
+    if "Pinnacle" in source:
+        src_tag = "PINNACLE"
+    elif "Multi-Sharp" in source:
+        src_tag = "MULTISHARP"
+    else:
+        src_tag = "CONSENSO"
+    return f"{sport}|{fam}|{tier_code}|{src_tag}"
+
+
+def get_dynamic_kelly_multiplier(profile_key: str) -> tuple[float, int, float]:
+    if not CLV_ENABLED:
+        return 1.0, 0, 0.0
+    try:
+        with DB_LOCK:
+            conn = sqlite3.connect(DB_FILE, timeout=15)
+            try:
+                cur = conn.execute(
+                    """
+                    SELECT COUNT(*), AVG(clv_prob_pct)
+                    FROM signals
+                    WHERE profile_key = ? AND status = 'CLOSED' AND clv_prob_pct IS NOT NULL
+                    """,
+                    (profile_key,),
+                )
+                row = cur.fetchone()
+            finally:
+                conn.close()
+        n_samples = int(row[0] or 0)
+        avg_clv = float(row[1] or 0.0)
+        if n_samples < CLV_MIN_SAMPLES:
+            return 1.0, n_samples, avg_clv
+
+        if avg_clv >= 0.005:
+            ratio = min(1.0, avg_clv / 0.03)
+            mult = 1.0 + ratio * (CLV_MAX_BOOST - 1.0)
+        elif avg_clv <= -0.005:
+            ratio = min(1.0, abs(avg_clv) / 0.02)
+            mult = 1.0 - ratio * (1.0 - CLV_MIN_PENALTY)
+        else:
+            mult = 0.85
+        return round(mult, 3), n_samples, avg_clv
+    except Exception as e:
+        print(f"[CLV] Error obteniendo multiplicador: {type(e).__name__}: {e}")
+        return 1.0, 0, 0.0
+
+
+def register_open_signal(record: dict):
+    try:
+        with DB_LOCK:
+            conn = sqlite3.connect(DB_FILE, timeout=15)
+            try:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO signals (
+                        sig_id, created_utc, event_id, deporte, juego, commence_utc,
+                        mercado, market_fam, seleccion, linea, casa, cuota_entrada,
+                        p_imp_entrada, p_ref_entrada, roi_entrada, nivel, fuente,
+                        n_casas, stake_pct, kelly_clv_mult, profile_key, status
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN')
+                    """,
+                    (
+                        record["sig_id"], record["created_utc"], record["event_id"],
+                        record["deporte"], record["juego"], record["commence_utc"],
+                        record["mercado"], record["market_fam"], record["seleccion"],
+                        record["linea"], record["casa"], record["cuota_entrada"],
+                        record["p_imp_entrada"], record["p_ref_entrada"], record["roi_entrada"],
+                        record["nivel"], record["fuente"], record["n_casas"],
+                        record["stake_pct"], record["kelly_clv_mult"], record["profile_key"],
+                    ),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+    except Exception as e:
+        print(f"[DB] Error registrando señal abierta: {type(e).__name__}: {e}")
+
+
+def update_closing_clv_for_event(sport: str, ev: dict, now_utc: datetime):
+    if not CLV_ENABLED:
+        return
+    commence = parse_iso(ev.get("commence_time", ""))
+    if commence is None:
+        return
+    mins_to_start = (commence - now_utc).total_seconds() / 60.0
+    if not (-5.0 <= mins_to_start <= CLV_CLOSE_WINDOW_MIN):
+        return
+
+    event_id = ev.get("id")
+    if not event_id:
+        return
+
+    try:
+        with DB_LOCK:
+            conn = sqlite3.connect(DB_FILE, timeout=15)
+            conn.row_factory = sqlite3.Row
+            try:
+                open_rows = conn.execute(
+                    "SELECT * FROM signals WHERE event_id = ? AND status = 'OPEN'",
+                    (event_id,),
+                ).fetchall()
+            finally:
+                conn.close()
+    except Exception as e:
+        print(f"[CLV] Error leyendo señales abiertas: {type(e).__name__}: {e}")
+        return
+
+    if not open_rows:
+        return
+
+    books = {b["key"]: b for b in ev.get("bookmakers", [])}
+    target_key = next((k for k in TARGET_BOOKS if k in books), None)
+    sharp_keys = [k for k in SHARP_BOOKS if k in books]
+
+    for row in open_rows:
+        mkey = row["mercado"]
+        sel_name = row["seleccion"]
+        sel_pt = row["linea"]
+        wanted_key = (sel_name, round(float(sel_pt), 4) if sel_pt is not None else None)
+
+        closing_price = None
+        closing_novig_prob = None
+
+        candidate_books = ([target_key] if target_key else []) + sharp_keys
+        for bk in candidate_books:
+            b_obj = books.get(bk)
+            if not b_obj:
+                continue
+            for m in b_obj.get("markets", []):
+                if m.get("key") != mkey or not valid_market(m):
+                    continue
+                probs_novig = fair_probs(m)
+                for o in m.get("outcomes", []):
+                    try:
+                        if outcome_key(o) == wanted_key:
+                            closing_price = float(o["price"])
+                            closing_novig_prob = probs_novig.get(wanted_key)
+                            break
+                    except Exception:
+                        continue
+                if closing_price is not None:
+                    break
+            if closing_price is not None:
+                break
+
+        if closing_price is None or closing_price <= 1.0:
+            continue
+
+        entry_price = float(row["cuota_entrada"])
+        p_imp_entry = 1.0 / entry_price
+        p_close_eff = float(closing_novig_prob) if closing_novig_prob else (1.0 / closing_price)
+        clv_prob = p_close_eff - p_imp_entry
+        clv_price = (entry_price / closing_price) - 1.0
+
+        try:
+            with DB_LOCK:
+                conn = sqlite3.connect(DB_FILE, timeout=15)
+                try:
+                    conn.execute(
+                        """
+                        UPDATE signals
+                        SET status = 'CLOSED',
+                            cuota_cierre = ?,
+                            p_cierre_novig = ?,
+                            clv_prob_pct = ?,
+                            clv_price_pct = ?,
+                            closed_utc = ?
+                        WHERE sig_id = ?
+                        """,
+                        (
+                            round(closing_price, 4),
+                            round(p_close_eff, 4),
+                            round(clv_prob, 4),
+                            round(clv_price, 4),
+                            now_utc.isoformat(timespec="seconds"),
+                            row["sig_id"],
+                        ),
+                    )
+                    cur = conn.execute(
+                        "SELECT COUNT(*), AVG(clv_prob_pct) FROM signals WHERE status = 'CLOSED' AND clv_prob_pct IS NOT NULL"
+                    )
+                    tot_closed, avg_all = cur.fetchone()
+                    conn.commit()
+                finally:
+                    conn.close()
+
+            STATE["clv_captured"] = int(tot_closed or 0)
+            STATE["clv_avg_pct"] = round(float(avg_all or 0.0) * 100.0, 2)
+            print(
+                f"[CLV CIERRE] {row['juego']} | {mkey.upper()} {sel_name} | "
+                f"Entrada {entry_price:.2f} -> Cierre {closing_price:.2f} | CLV {clv_prob:+.2%}"
+            )
+        except Exception as e:
+            print(f"[CLV] Error actualizando cierre: {type(e).__name__}: {e}")
+
+
+# =============================================================================
+# AUDITORÍA RAG (92 LIBROS EN PINECONE)
+# =============================================================================
+def auditar_con_biblioteca(alerta: dict) -> dict:
+    cache_key = (
+        f"{alerta.get('deporte')}|{alerta.get('mercado')}|"
+        f"{alerta.get('cuota_hrb')}|{alerta.get('roi_pct')}|"
+        f"{alerta.get('delta_pts')}|{alerta.get('fuente')}"
+    )
+    if cache_key in AUDIT_CACHE:
+        return AUDIT_CACHE[cache_key]
+
+    if oai_client is None or rh_index is None:
+        return {
+            "aprobada": False,
+            "resumen": "Bloqueada: motor RAG no inicializado.",
+            "principio_clave": "Filtro Obligatorio 92 Libros",
+        }
+
+    try:
+        query_text = (
+            f"Auditoría +EV {alerta['deporte']} mercado {alerta['mercado']} "
+            f"cuota {alerta['cuota_hrb']} ROI {alerta['roi_pct']}% nivel {alerta.get('nivel')} "
+            f"fuente {alerta.get('fuente')} alt-line {alerta['delta_pts']} Kelly CLV"
+        )
+        emb_resp = oai_client.embeddings.create(
+            model="text-embedding-3-small",
+            input=query_text,
+            dimensions=1024,
+        )
+        res = rh_index.query(
+            vector=emb_resp.data[0].embedding,
+            top_k=6,
+            namespace=PINECONE_NAMESPACE,
+            include_metadata=True,
+        )
+        chunks = []
+        for match in getattr(res, "matches", []) or []:
+            meta = getattr(match, "metadata", None) or {}
+            txt = meta.get("text") or meta.get("chunk_text") or ""
+            if txt:
+                chunks.append(str(txt))
+
+        if not chunks:
+            return {
+                "aprobada": False,
+                "resumen": "Bloqueada: sin evidencia en los 92 libros.",
+                "principio_clave": "Evidencia RAG Requerida",
+            }
+
+        contexto_libros = "\n---\n".join(chunks)
+        prompt_sistema = (
+            "Eres el Auditor Cuantitativo de Real Harvest. Evalúa la señal usando únicamente "
+            "los principios de los 92 libros. Aprueba solo ventaja matemática real (+EV) "
+            "respaldada. Responde estrictamente en JSON con: 'aprobada' (boolean), "
+            "'resumen' (máximo 2 líneas) y 'principio_clave'."
+        )
+        chat_resp = oai_client.chat.completions.create(
+            model="gpt-4o",
+            temperature=0.1,
+            response_format={"type": "json_object"},
+            messages=[
+                {"role": "system", "content": prompt_sistema},
+                {"role": "user", "content": f"SEÑAL:\n{json.dumps(alerta, ensure_ascii=False)}\n\nBIBLIOTECA:\n{contexto_libros}"},
+            ],
+        )
+        parsed = json.loads(chat_resp.choices[0].message.content)
+        result = {
+            "aprobada": bool(parsed.get("aprobada", False)),
+            "resumen": str(parsed.get("resumen", "Dictamen generado.")),
+            "principio_clave": str(parsed.get("principio_clave", "Valor Esperado (+EV)")),
+        }
+        AUDIT_CACHE[cache_key] = result
+        return result
+    except Exception as e:
+        print(f"Fallo auditoría RAG: {type(e).__name__}: {e}")
+        return {
+            "aprobada": False,
+            "resumen": f"Bloqueada por seguridad ({type(e).__name__})",
+            "principio_clave": "Protección de Bankroll",
+        }
+
+
+# =============================================================================
+# UTILIDADES DE MERCADO, FILTROS SHARP Y CÁLCULOS
+# =============================================================================
 def is_period_market(mkey: str) -> bool:
     return any(mkey.startswith(p) for p in PERIOD_MARKET_PREFIXES)
 
@@ -318,10 +643,32 @@ def market_family(mkey: str) -> str:
 
 
 def required_roi_for_odds(dec_odds: float) -> float:
-    # Cuotas más cargadas que -120 (dec < 1.8333) piden margen extra sobre MIN_ROI
     if dec_odds < 1.8333:
         return MIN_ROI + HEAVY_ODDS_ROI_BUFFER
     return MIN_ROI
+
+
+def has_sharp_confirmation(source: str, alt_delta: float, is_period: bool, n_refs: int, tier_code: str) -> tuple[bool, str]:
+    if not REQUIRE_SHARP_CONFIRM:
+        return True, "Filtro sharp desactivado"
+
+    has_direct_sharp = ("Pinnacle" in source) or ("Multi-Sharp" in source)
+    if has_direct_sharp:
+        return True, "Confirmación Sharp directa"
+
+    if is_period:
+        return False, "Tramo corto sin sharp directo"
+
+    if tier_code in ("alto", "elite"):
+        return False, "Nivel Alto/Élite requiere sharp directo"
+
+    if alt_delta > 0 and n_refs >= 3:
+        return True, "Alt-Line respaldado"
+
+    if "Consenso" in source and n_refs >= 4:
+        return True, "Consenso amplio"
+
+    return False, "Sin confirmación sharp suficiente"
 
 
 def esc(val) -> str:
@@ -332,10 +679,10 @@ def classify_tier(roi: float) -> tuple[str, str]:
     if roi >= ELITE_ROI:
         return "🔥 NIVEL ÉLITE (+18%+)", "elite"
     if roi >= HIGH_ROI:
-        return "⚡ NIVEL ALTO (+10% a +17.9%)", "alto"
+        return "⚡ NIVEL ALTO (+8.0% a +17.9%)", "alto"
     if roi >= BASE_ROI:
-        return "🌾 NIVEL BASE (+3.5% a +9.9%)", "base"
-    return "🌱 NIVEL MICRO (+1.0% a +3.4% — Compuesto)", "micro"
+        return "🌾 NIVEL BASE (+3.5% a +7.9%)", "base"
+    return "🌱 NIVEL MICRO (+2.5% a +3.4%)", "micro"
 
 
 def format_cycle_summary(cycle_hits: list, mode_label: str) -> str:
@@ -347,26 +694,28 @@ def format_cycle_summary(cycle_hits: list, mode_label: str) -> str:
     n_alt = sum(1 for x in cycle_hits if x.get("is_alt"))
 
     dist_parts = []
-    if n_micro > 0:
-        dist_parts.append(f"🌱 Micro (1.0%–3.4%): <b>{n_micro}</b>")
-    if n_base > 0:
-        dist_parts.append(f"🌾 Base (3.5%–9.9%): <b>{n_base}</b>")
-    if n_alto > 0:
-        dist_parts.append(f"⚡ Alto (10%–17.9%): <b>{n_alto}</b>")
-    if n_elite > 0:
-        dist_parts.append(f"🔥 Élite (18%+): <b>{n_elite}</b>")
-    if n_alt > 0:
-        dist_parts.append(f"📐 Alt-Line: <b>{n_alt}</b>")
+    if n_micro:
+        dist_parts.append(f"🌱 Micro: {n_micro}")
+    if n_base:
+        dist_parts.append(f"🌾 Base: {n_base}")
+    if n_alto:
+        dist_parts.append(f"⚡ Alto: {n_alto}")
+    if n_elite:
+        dist_parts.append(f"🔥 Élite: {n_elite}")
+    if n_alt:
+        dist_parts.append(f"📐 Alt-Line: {n_alt}")
 
     total = len(cycle_hits)
-    cuota_word = "cuota aprobada" if total == 1 else "cuotas aprobadas"
     best_icon = TIER_ICONS.get(best["tier_code"], "🌱")
-    dist_line = " | ".join(dist_parts)
+    clv_line = (
+        f"\n• 📈 CLV cerrado: {STATE['clv_captured']} | Promedio: {STATE['clv_avg_pct']:+.2f}%"
+        if STATE["clv_captured"] > 0 else ""
+    )
 
     return (
-        f"📊 <b>RESUMEN DE ESCANEO [{mode_label}] ({total} {cuota_word} por 92 libros)</b>\n"
-        f"• Distribución: {dist_line}\n"
-        f"• {best_icon} Máximo del ciclo: <b>{best['roi']:+.1%}</b> (Prob. estimada: <b>{best['p_ref']:.1%}</b>) en <b>{esc(best['juego'])}</b> ({esc(best['sport'])}) → {esc(best['pick'])} @ {best['cuota_am']}"
+        f"📊 RESUMEN [{mode_label}] — {total} cuotas aprobadas\n"
+        f"• Distribución: {' | '.join(dist_parts)}\n"
+        f"• {best_icon} Máximo: {best['roi']:+.1%} en {esc(best['juego'])} → {esc(best['pick'])} @ {best['cuota_am']}{clv_line}"
     )
 
 
@@ -426,14 +775,7 @@ def crosses_football_key_number(pt_ref: float, pt_target: float) -> bool:
     return any(lo <= key <= hi for key in FOOTBALL_KEY_NUMBERS)
 
 
-def interpolate_alt_prob(
-    sport: str,
-    mkey: str,
-    outcome_name: str,
-    p_ref: float,
-    pt_ref: float,
-    pt_target: float,
-) -> float | None:
+def interpolate_alt_prob(sport: str, mkey: str, outcome_name: str, p_ref: float, pt_ref: float, pt_target: float) -> float | None:
     if not ALT_LINE_ENABLED or mkey not in ("spreads", "totals"):
         return None
     sport_cfg = ALT_LINE_PARAMS.get(sport)
@@ -481,7 +823,6 @@ def valid_market(m: dict) -> bool:
         fam = market_family(kind)
         if not fam:
             return False
-
         outs = m["outcomes"]
         if len(outs) < 2:
             return False
@@ -489,31 +830,16 @@ def valid_market(m: dict) -> bool:
         if len(set(keys)) != len(keys):
             return False
         prices = [o["price"] for o in outs]
-        if any(
-            isinstance(p, bool)
-            or not isinstance(p, (int, float))
-            or not math.isfinite(p)
-            or p <= 1.0
-            for p in prices
-        ):
+        if any(isinstance(p, bool) or not isinstance(p, (int, float)) or not math.isfinite(p) or p <= 1.0 for p in prices):
             return False
-
         if fam == "h2h":
             return len(outs) in (2, 3) and all(pt is None for _, pt in keys)
         if len(outs) != 2:
             return False
         if fam == "totals":
-            return (
-                {name for name, _ in keys} == {"Over", "Under"}
-                and all(pt is not None for _, pt in keys)
-                and math.isclose(keys[0][1], keys[1][1], abs_tol=1e-9)
-            )
+            return {name for name, _ in keys} == {"Over", "Under"} and all(pt is not None for _, pt in keys) and math.isclose(keys[0][1], keys[1][1], abs_tol=1e-9)
         if fam == "spreads":
-            return (
-                keys[0][0] != keys[1][0]
-                and all(pt is not None for _, pt in keys)
-                and math.isclose(keys[0][1] + keys[1][1], 0.0, abs_tol=1e-9)
-            )
+            return keys[0][0] != keys[1][0] and all(pt is not None for _, pt in keys) and math.isclose(keys[0][1] + keys[1][1], 0.0, abs_tol=1e-9)
         return False
     except (KeyError, TypeError, ValueError):
         return False
@@ -527,7 +853,6 @@ def fair_probs(market: dict) -> dict:
     overround = math.fsum(q)
     if not (MIN_OVERROUND <= overround <= MAX_OVERROUND):
         return {}
-
     if DEVIG_METHOD == "multiplicative":
         probs = [v / overround for v in q]
     else:
@@ -546,7 +871,6 @@ def fair_probs(market: dict) -> dict:
         raw = [v ** k for v in q]
         total = math.fsum(raw)
         probs = [v / total for v in raw]
-
     return {outcome_key(o): p for o, p in zip(outs, probs)}
 
 
@@ -762,7 +1086,6 @@ def fetch_odds(sport: str, now_utc: datetime) -> list[dict]:
         if e.code != 422 or len(markets_list) <= 1:
             raise
 
-        # Respaldo automático ante HTTP 422: rescata mercados válidos individualmente
         merged_by_id: dict[str, dict] = {}
         any_success = False
 
@@ -989,6 +1312,8 @@ def build_reference_map(sport: str, tmarket: dict, target_dt: datetime, books: d
 
 
 def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
+    update_closing_clv_for_event(sport, ev, now_utc)
+
     commence = parse_iso(ev.get("commence_time", ""))
     if commence is None or commence <= now_utc + timedelta(seconds=60):
         return
@@ -1024,7 +1349,6 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             if isinstance(O, bool) or not isinstance(O, (int, float)) or not math.isfinite(O) or O <= 1.0:
                 continue
 
-            # Límite de cuota negativa (ej. -140 -> 1.714 decimal)
             if MIN_DEC_ODDS > 0 and O < MIN_DEC_ODDS:
                 continue
 
@@ -1041,18 +1365,24 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             roi_floor_eff = required_roi_for_odds(O)
             is_longshot = O >= LONGSHOT_ODDS
             period_factor = 0.85 if is_period else 1.0
-            effective_k_factor = k_factor * period_factor * (LONGSHOT_KELLY if is_longshot else 1.0)
+
             p_imp = 1.0 / O
-            roi, p_req, stake_f = calc_metrics_and_kelly(p_est, O, q_push, effective_k_factor, roi_floor=roi_floor_eff)
-            if p_req > 1.0 or roi < NEAR_MISS_ROI:
+            roi_prelim, p_req, _ = calc_metrics_and_kelly(p_est, O, q_push, 1.0, roi_floor=roi_floor_eff)
+            if p_req > 1.0 or roi_prelim < NEAR_MISS_ROI:
                 continue
+
+            tier_label, tier_code = classify_tier(roi_prelim)
+            profile_key = make_profile_key(sport, fam, tier_code, source)
+            clv_mult, clv_samples, clv_hist_avg = get_dynamic_kelly_multiplier(profile_key)
+
+            effective_k_factor = k_factor * period_factor * (LONGSHOT_KELLY if is_longshot else 1.0) * clv_mult
+            roi, p_req, stake_f = calc_metrics_and_kelly(p_est, O, q_push, effective_k_factor, roi_floor=roi_floor_eff)
 
             ev_rec_existing = EVENT_ALERTS.get(ev["id"])
             used_event_pct = ev_rec_existing["stake_sum"] if ev_rec_existing else 0.0
             remaining_event_pct = max(0.0, MAX_EVENT_PCT - used_event_pct)
             effective_stake_f = min(stake_f, remaining_event_pct)
 
-            tier_label, tier_code = classify_tier(roi)
             blocked_longshot = (MAX_DEC_ODDS > 0) and (O > MAX_DEC_ODDS)
 
             if roi < roi_floor_eff:
@@ -1079,14 +1409,21 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                     "n_casas": n_refs,
                     "edad_seg": age_t,
                     "stake_pct": round(effective_stake_f, 4),
+                    "kelly_clv_mult": clv_mult,
                     "alertada": False,
                     "resultado": "",
+                    "cuota_cierre": "",
                     "clv_cuota": "",
                 })
                 continue
 
             if blocked_longshot:
                 STATE["longshot_blocked"] += 1
+                continue
+
+            confirmed, _ = has_sharp_confirmation(source, alt_delta, is_period, n_refs, tier_code)
+            if not confirmed:
+                STATE["confirm_rejected"] += 1
                 continue
 
             if o.get("point") is not None:
@@ -1109,6 +1446,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 "nivel": tier_code,
                 "delta_pts": round(alt_delta, 2),
                 "kelly_pct": round(effective_stake_f * 100, 2),
+                "kelly_clv_mult": clv_mult,
             })
 
             aprobada_rag = bool(auditoria.get("aprobada", False))
@@ -1135,8 +1473,10 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 "n_casas": n_refs,
                 "edad_seg": age_t,
                 "stake_pct": round(effective_stake_f, 4),
+                "kelly_clv_mult": clv_mult,
                 "alertada": aprobada_rag,
                 "resultado": "",
+                "cuota_cierre": "",
                 "clv_cuota": "",
             })
 
@@ -1173,6 +1513,10 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 notas.append("ℹ️ Sin Sharp directo: Kelly ajustado a 0.5x por menor certeza.")
             if is_longshot:
                 notas.append("⚡ Cuota larga (alta varianza): Kelly ajustado a 0.5x.")
+            if clv_samples >= CLV_MIN_SAMPLES:
+                notas.append(
+                    f"📈 Kelly CLV Dinámico: {clv_mult:.2f}x (CLV hist. {clv_hist_avg:+.2%} en {clv_samples} cierres)."
+                )
             if q_push > 0:
                 notas.append(f"ℹ️ Línea entera: ROI real ajustado por push estimado ({q_push:.1%}).")
             if roi >= SUSPECT_ROI:
@@ -1207,6 +1551,31 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 STATE["alerts_sent"] += 1
                 if alt_delta > 0:
                     STATE["alt_line_alerts"] += 1
+
+                register_open_signal({
+                    "sig_id": sig,
+                    "created_utc": now_utc.isoformat(timespec="seconds"),
+                    "event_id": ev["id"],
+                    "deporte": sport,
+                    "juego": juego_str,
+                    "commence_utc": ev["commence_time"],
+                    "mercado": mkey,
+                    "market_fam": fam,
+                    "seleccion": o["name"],
+                    "linea": o.get("point"),
+                    "casa": target_key,
+                    "cuota_entrada": round(O, 4),
+                    "p_imp_entrada": round(p_imp, 4),
+                    "p_ref_entrada": round(p_est, 4),
+                    "roi_entrada": round(roi, 4),
+                    "nivel": tier_code,
+                    "fuente": source,
+                    "n_casas": n_refs,
+                    "stake_pct": round(effective_stake_f, 4),
+                    "kelly_clv_mult": clv_mult,
+                    "profile_key": profile_key,
+                })
+
                 cycle_hits.append({
                     "juego": juego_str,
                     "sport": sport,
@@ -1319,7 +1688,8 @@ def run_cycle(quota_alerted: dict) -> int:
 
     print(
         f"Ciclo OK [{mode_label}] | Próx: {wait // 60}m | Créditos: {STATE['credits_left']} (últ: {STATE['credits_last']}) | "
-        f"Alertas: {STATE['alerts_sent']} (Alt: {STATE['alt_line_alerts']} | Vetadas RAG: {STATE['rag_blocked']}) | "
+        f"Alertas: {STATE['alerts_sent']} (Alt: {STATE['alt_line_alerts']} | ConfirmRech: {STATE['confirm_rejected']} | Vetadas RAG: {STATE['rag_blocked']}) | "
+        f"CLV cerrados: {STATE['clv_captured']} (Prom: {STATE['clv_avg_pct']:+.2f}%) | "
         f"Casi: {STATE['near_misses']} | Viejas: {STATE['stale_rejected']} | Desfase: {STATE['skew_rejected']} | "
         f"Dispersión: {STATE['dispersion_rejected']} | Saltados gratis: {STATE['sports_skipped_free']}"
     )
@@ -1336,10 +1706,12 @@ def monitored_wait(seconds: int):
 def scanner_loop():
     global API_BLOCK_UNTIL
     API_BLOCK_UNTIL = 0.0
+    init_db()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.4 ÉLITE</b> activo\n"
-        f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro 92 Libros: <b>OBLIGATORIO</b>\n"
+        f"🚀 <b>Real Harvest Radar V3.5.1 ÉLITE</b> activo\n"
+        f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro Sharp + 92 Libros: <b>ACTIVO</b>\n"
+        f"CLV Automático + Kelly Dinámico: <b>ON</b> (muestra mín. {CLV_MIN_SAMPLES} cierres) | Persistencia: <b>{esc(DATA_DIR)}</b>\n"
         f"Turbo Pico: <b>{PEAK_INTERVAL // 60} min</b> | Normal: <b>{CHECK_INTERVAL // 60} min</b> | Ahorro: <b>{QUIET_INTERVAL // 60} min</b> (Modo: <b>{mode_now}</b>)\n"
         f"Escalones: 🌱 <b>{MIN_ROI:.1%}</b> | 🌾 <b>{BASE_ROI:.1%}</b> | ⚡ <b>{HIGH_ROI:.0%}</b> | 🔥 <b>{ELITE_ROI:.0%}+</b> | Tope guía: <b>{MAX_STAKE_PCT:.0%}</b> / partido <b>{MAX_EVENT_PCT:.0%}</b>"
     )
@@ -1368,21 +1740,29 @@ class HealthHandler(BaseHTTPRequestHandler):
         healthy = alive and (hb_age < WATCHDOG_SEC)
         return healthy, alive, round(hb_age, 1)
 
-    def do_GET(self):
-        if self.path not in ("/", "/health", "/healthz"):
-            self.send_error(404)
-            return
-        healthy, alive, hb_age = self._health_status()
-        body = json.dumps({
-            **STATE,
-            "scanner_alive": alive,
-            "heartbeat_age_sec": hb_age,
-        }).encode("utf-8")
-        self.send_response(200 if healthy else 503)
-        self.send_header("Content-Type", "application/json")
+    def _send_json(self, status_code: int, payload: dict):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        if path in ("/", "/health", "/healthz"):
+            healthy, alive, hb_age = self._health_status()
+            self._send_json(200 if healthy else 503, {
+                **STATE,
+                "scanner_alive": alive,
+                "heartbeat_age_sec": hb_age,
+            })
+            return
+        if path == "/stats":
+            healthy, _, _ = self._health_status()
+            self._send_json(200 if healthy else 503, get_clv_stats_summary())
+            return
+        self.send_error(404)
 
     def do_HEAD(self):
         healthy, _, _ = self._health_status()
