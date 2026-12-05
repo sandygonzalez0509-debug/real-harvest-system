@@ -1,5 +1,7 @@
 """
-Real Harvest Radar V3.5.1 ÉLITE — Motor +EV / ROI para Hard Rock Bet (Florida)
+Real Harvest Radar V3.5.2 ÉLITE — Motor +EV / ROI para Hard Rock Bet (Florida)
+V3.5.2 (idea de Sandy): una sola jugada por partido y mercado (sin Over+Under ni dos líneas
+del mismo lado), salvo ROI excepcional; sin re-envíos por tiempo; memoria que sobrevive reinicios.
 Base V3.4 ÉLITE intacta + piso mínimo 2.5% + auditoría 92 libros + persistencia (DATA_DIR)
 SQLite/CSV + cierre de CLV + Kelly dinámico por perfil + endpoint /stats.
 """
@@ -254,7 +256,12 @@ CLV_MIN_PENALTY = float(os.getenv("CLV_MIN_PENALTY", "0.45"))
 
 MIN_CREDITS = int(os.getenv("MIN_CREDITS", "50"))
 DAILY_CREDIT_BUDGET = int(os.getenv("DAILY_CREDIT_BUDGET", "0"))
-ALERT_TTL_SEC = int(os.getenv("ALERT_TTL_SEC", "3600"))
+# 0 = no re-enviar una señal solo porque pasó el tiempo (solo si mejora la cuota o el ROI)
+ALERT_TTL_SEC = int(os.getenv("ALERT_TTL_SEC", "0"))
+# --- V3.5.2: UNA JUGADA POR PARTIDO Y MERCADO (idea de Sandy) ---
+ONE_PICK_PER_MARKET = os.getenv("ONE_PICK_PER_MARKET", "true").lower() == "true"
+# Una segunda jugada en el mismo partido y mercado solo pasa si su ROI llega a este nivel (8% = ALTO)
+SAME_MARKET_OVERRIDE_ROI = float(os.getenv("SAME_MARKET_OVERRIDE_ROI", "0.08"))
 REALERT_ROI_DELTA = float(os.getenv("REALERT_ROI_DELTA", "0.02"))
 WATCHDOG_SEC = int(os.getenv("WATCHDOG_SEC", "900"))
 LOG_FILE = os.getenv("LOG_FILE", os.path.join(DATA_DIR, "senales_v34.csv"))
@@ -269,7 +276,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V3.5.1-ELITE-TURBO",
+    "version": "V3.5.2-ELITE-TURBO",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -287,6 +294,7 @@ STATE = {
     "dispersion_rejected": 0,
     "incomplete_rejected": 0,
     "longshot_blocked": 0,
+    "same_market_blocked": 0,
     "sports_skipped_free": 0,
     "max_roi_seen": 0.0,
     "last_error": None,
@@ -1174,9 +1182,74 @@ def should_alert(sig: str, odds: float, roi: float) -> bool:
         return True
     if roi >= prev["roi"] + REALERT_ROI_DELTA:
         return True
-    if (time.time() - prev["sent_ts"]) >= ALERT_TTL_SEC:
+    if ALERT_TTL_SEC > 0 and (time.time() - prev["sent_ts"]) >= ALERT_TTL_SEC:
         return True
     return False
+
+
+def same_market_conflict(event_id: str, mkey: str, name: str, point, roi: float) -> str | None:
+    """V3.5.2 (idea de Sandy): devuelve el motivo de bloqueo si ya se envió otra jugada
+    en el mismo partido y mercado (ej. Over 150.5 y luego Under 154.5, o +28.5 y luego +27.5)."""
+    if not ONE_PICK_PER_MARKET:
+        return None
+    rec = EVENT_ALERTS.get(event_id)
+    if not rec:
+        return None
+    prev = rec.get("markets", {}).get(mkey)
+    if not prev:
+        return None
+    if prev["name"] == name and prev["point"] == point:
+        return None  # es la misma jugada; should_alert decide si es una mejora real
+    if roi >= SAME_MARKET_OVERRIDE_ROI:
+        return None  # rentabilidad excepcional: se permite
+    if prev["name"] == name:
+        return f"mismo lado en otra línea (ya enviada {prev['name']} {prev['point']})"
+    return f"lado contrario (ya enviada {prev['name']} {prev['point']})"
+
+
+def remember_market_pick(event_id: str, commence, mkey: str, name: str, point, roi: float):
+    rec = EVENT_ALERTS.setdefault(event_id, {"picks": [], "stake_sum": 0.0, "commence": commence})
+    rec.setdefault("markets", {}).setdefault(mkey, {"name": name, "point": point, "roi": roi})
+
+
+def rehydrate_memory_from_db():
+    """V3.5.2: al reiniciar Render, recupera las señales ya enviadas de partidos que no han empezado,
+    para no volver a mandarlas."""
+    now = datetime.now(timezone.utc)
+    try:
+        with DB_LOCK:
+            conn = sqlite3.connect(DB_FILE, timeout=15)
+            conn.row_factory = sqlite3.Row
+            try:
+                rows = conn.execute(
+                    "SELECT sig_id, event_id, mercado, seleccion, linea, cuota_entrada, roi_entrada, "
+                    "stake_pct, commence_utc, created_utc FROM signals ORDER BY created_utc"
+                ).fetchall()
+            finally:
+                conn.close()
+    except Exception as e:
+        print(f"[DB] Error recuperando memoria: {type(e).__name__}: {e}")
+        return
+    n = 0
+    for r in rows:
+        commence = parse_iso(r["commence_utc"])
+        if commence is None or commence <= now:
+            continue
+        created = parse_iso(r["created_utc"])
+        SENT_CACHE[r["sig_id"]] = {
+            "odds": float(r["cuota_entrada"]),
+            "roi": float(r["roi_entrada"]),
+            "sent_ts": created.timestamp() if created else time.time(),
+            "commence": commence,
+        }
+        rec = EVENT_ALERTS.setdefault(r["event_id"], {"picks": [], "stake_sum": 0.0, "commence": commence})
+        if r["sig_id"] not in rec["picks"]:
+            rec["picks"].append(r["sig_id"])
+            rec["stake_sum"] += float(r["stake_pct"] or 0.0)
+        point = None if r["linea"] is None else round(float(r["linea"]), 4)
+        remember_market_pick(r["event_id"], commence, r["mercado"], r["seleccion"], point, float(r["roi_entrada"]))
+        n += 1
+    print(f"[DB] Memoria recuperada: {n} señales de partidos por empezar.")
 
 
 def _sharp_label(keys: list[str], method_tag: str) -> str:
@@ -1433,6 +1506,13 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 STATE["longshot_blocked"] += 1
                 continue
 
+            # V3.5.2: una sola jugada por partido y mercado (antes de gastar en la auditoría)
+            motivo_conflicto = same_market_conflict(ev["id"], mkey, o["name"], key_out[1], roi)
+            if motivo_conflicto:
+                STATE["same_market_blocked"] += 1
+                print(f"[MISMO MERCADO] {ev['away_team']} @ {ev['home_team']} | {mkey.upper()} {o['name']} {o.get('point')} -> {motivo_conflicto}")
+                continue
+
             if o.get("point") is not None:
                 linea_str = f" {o['point']:g}" if fam == "totals" else f" {o['point']:+g}"
             else:
@@ -1497,6 +1577,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 continue
 
             ventaja_sobre_piso = roi - roi_floor_eff
+            es_actualizacion = sig in SENT_CACHE
             monto_str = f" (${BANKROLL * effective_stake_f:,.2f})" if BANKROLL > 0 else ""
             notas = []
             if roi_floor_eff > MIN_ROI:
@@ -1525,6 +1606,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 notas.append(f"ℹ️ Línea entera: ROI real ajustado por push estimado ({q_push:.1%}).")
             if roi >= SUSPECT_ROI:
                 notas.append("⚠️ ROI extremo: confirma precio vivo en Hard Rock antes de ejecutar.")
+            if es_actualizacion:
+                notas.append("🔁 ACTUALIZACIÓN de una señal ya enviada (mejoró la cuota o el ROI): no es una jugada nueva.")
 
             notas.append(
                 f"📚 <b>Biblioteca (92 libros):</b> {esc(auditoria.get('resumen', ''))} "
@@ -1549,6 +1632,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             if send_telegram(msg):
                 SENT_CACHE[sig] = {"odds": O, "roi": roi, "sent_ts": time.time(), "commence": commence}
                 ev_rec = EVENT_ALERTS.setdefault(ev["id"], {"picks": [], "stake_sum": 0.0, "commence": commence})
+                remember_market_pick(ev["id"], commence, mkey, o["name"], key_out[1], roi)
                 if sig not in ev_rec["picks"]:
                     ev_rec["picks"].append(sig)
                     ev_rec["stake_sum"] += effective_stake_f
@@ -1696,7 +1780,7 @@ def run_cycle(quota_alerted: dict) -> int:
         f"Alertas: {STATE['alerts_sent']} (Alt: {STATE['alt_line_alerts']} | Vetadas RAG: {STATE['rag_blocked']}) | "
         f"CLV cerrados: {STATE['clv_captured']} (Prom: {STATE['clv_avg_pct']:+.2f}%) | "
         f"Casi: {STATE['near_misses']} | Viejas: {STATE['stale_rejected']} | Desfase: {STATE['skew_rejected']} | "
-        f"Dispersión: {STATE['dispersion_rejected']} | Saltados gratis: {STATE['sports_skipped_free']}"
+        f"Dispersión: {STATE['dispersion_rejected']} | Mismo mercado: {STATE['same_market_blocked']} | Saltados gratis: {STATE['sports_skipped_free']}"
     )
     return wait
 
@@ -1712,9 +1796,11 @@ def scanner_loop():
     global API_BLOCK_UNTIL
     API_BLOCK_UNTIL = 0.0
     init_db()
+    rehydrate_memory_from_db()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.5.1 ÉLITE</b> activo\n"
+        f"🚀 <b>Real Harvest Radar V3.5.2 ÉLITE</b> activo\n"
+        f"Una jugada por partido y mercado: <b>{'ON' if ONE_PICK_PER_MARKET else 'OFF'}</b> (excepción desde <b>{SAME_MARKET_OVERRIDE_ROI:.0%}</b> ROI)\n"
         f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro 92 Libros: <b>OBLIGATORIO</b>\n"
         f"CLV + Kelly Dinámico: <b>{'ON' if CLV_ENABLED else 'OFF'}</b> | Persistencia: <b>{esc(DATA_DIR)}</b>\n"
         f"Turbo Pico: <b>{PEAK_INTERVAL // 60} min</b> | Normal: <b>{CHECK_INTERVAL // 60} min</b> | Ahorro: <b>{QUIET_INTERVAL // 60} min</b> (Modo: <b>{mode_now}</b>)\n"
