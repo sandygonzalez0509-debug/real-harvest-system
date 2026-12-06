@@ -1,5 +1,8 @@
 """
-Real Harvest Radar V3.8.1 ÉLITE (6 dic 2026) — formato en dos bloques (idea de Sandy): arriba lo que se ejecuta,
+Real Harvest Radar V3.8.2 ÉLITE (6 dic 2026) — citas de cierre (CLV real, ideas de Sandy): cada señal y cada sombra
+exacta se mide contra Pinnacle/consenso afilado sin margen 10 y 3 min antes del partido, en una sola llamada por deporte,
+con las citas guardadas en SQLite; los movimientos de línea se convierten a CLV %; la voz avisa pausas y reactivaciones.
+V3.8.1 ÉLITE — formato en dos bloques (idea de Sandy): arriba lo que se ejecuta,
 abajo el seguimiento de patrones; lenguaje de inversión (🌠 INVERSIÓN VALIDADA / 🔍 EN MONITOREO); MIN_INVERSION_USD.
 Base V3.8.1 — 🌠 con monto jugable (mínimo de la casa), biblioteca enfocada
 en el deporte de la señal, textos al día. Núcleo, pisos y etiquetas de la V3.8 intactos.
@@ -352,7 +355,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V3.8.1-ELITE",
+    "version": "V3.8.2-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -844,7 +847,7 @@ def sync_closing_to_csv(event_id: str, mercado: str, seleccion: str, linea, cuot
 
 
 def update_closing_clv_for_event(ev: dict, now_utc: datetime):
-    if not CLV_ENABLED:
+    if not CLV_ENABLED or CITAS_ON:   # V3.8.2: el cierre lo miden las citas
         return
     commence = parse_iso(ev.get("commence_time", ""))
     if commence is None:
@@ -1338,12 +1341,13 @@ def _sharp_label(keys: list[str], method_tag: str) -> str:
     return f"Multi-Sharp ({method_tag})"
 
 
-def build_reference_map(sport: str, tmarket: dict, target_dt: datetime, books: dict, now_utc: datetime) -> dict:
+def build_reference_map(sport: str, tmarket: dict, target_dt: datetime, books: dict, now_utc: datetime,
+                        age_override: int | None = None, skew_override: int | None = None) -> dict:
     mkey = tmarket["key"]
     fam = market_family(mkey)
     is_period = is_period_market(mkey)
-    age_limit = PERIOD_MAX_AGE_SEC if is_period else MAX_AGE_SEC
-    skew_limit = PERIOD_MAX_SKEW_SEC if is_period else MAX_SKEW_SEC
+    age_limit = age_override or (PERIOD_MAX_AGE_SEC if is_period else MAX_AGE_SEC)
+    skew_limit = skew_override or (PERIOD_MAX_SKEW_SEC if is_period else MAX_SKEW_SEC)
 
     wanted = {outcome_key(o) for o in tmarket["outcomes"]}
     wanted_names = {name for name, _ in wanted}
@@ -1790,6 +1794,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                         )
                     except Exception as e:
                         print(f"[V3.6] registro: {type(e).__name__}: {e}")
+                    agendar_cita("s", sig, sport, ev["id"], ev["commence_time"], mkey, fam, o["name"], o.get("point"), O)
 
                 cycle_hits.append({
                     "juego": juego_str,
@@ -2033,7 +2038,7 @@ def grade_una(sport: str, mkey: str, sel: str, point, home: str, away: str, scor
 def evaluar_categorias():
     try:
         rows = v36_rows("""
-            SELECT categoria, COUNT(*) AS n, AVG(clv_novig_pct) AS clv, SUM(neto_u) AS neto
+            SELECT categoria, COUNT(*) AS n, AVG(COALESCE(clv_pct, clv_novig_pct)) AS clv, SUM(neto_u) AS neto
             FROM signals
             WHERE categoria IS NOT NULL AND resultado IN ('GANADA','PERDIDA','PUSH')
             GROUP BY categoria
@@ -2061,6 +2066,11 @@ def evaluar_categorias():
         )
         if nuevo != estado:
             clv_txt = f"{clv * 100:+.2f}%" if clv is not None else "sin dato"
+            try:
+                v36_exec("INSERT INTO eventos_cat (ts, categoria, accion, n, clv, neto) VALUES (?, ?, ?, ?, ?, ?)",
+                         (now, cat, "pausa" if nuevo == "calibracion" else "reactiva", n, clv, neto))
+            except Exception as e:
+                print(f"[CATEGORÍAS] evento: {type(e).__name__}: {e}")
             if nuevo == "calibracion":
                 send_telegram(f"🔍 <b>Categoría a monitoreo:</b> {esc(cat)}\n• {n} señales cerradas · CLV {clv_txt} · balance {neto:+.2f} u\n• Sus próximas señales llegarán como 🔍 solo monitoreo.")
             else:
@@ -2079,7 +2089,7 @@ def _resumen(rows) -> dict:
     apostado = math.fsum(float(r["stake_usd"] or 0.0) for r in cerradas)
     neto = math.fsum(float(r["neto_usd"] or 0.0) for r in cerradas)
     neto_u = math.fsum(float(r["neto_u"] or 0.0) for r in cerradas)
-    clvs = [float(r["clv_novig_pct"]) for r in rows if r["clv_novig_pct"] is not None]
+    clvs = [c for c in (clv_de(r) for r in rows) if c is not None]
     return {
         "n": len(rows), "g": g, "p": p, "pu": pu, "pend": pend,
         "wr": (g / (g + p)) if (g + p) else None,
@@ -2115,7 +2125,7 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
     cos = lambda rows: [r for r in rows if r["etiqueta"] == ETQ_COSECHA]
     cal = lambda rows: [r for r in rows if r["etiqueta"] == ETQ_CALIB]
 
-    L = [f"🌅 <b>{titulo} · Real Harvest V3.8.1 ÉLITE</b>",
+    L = [f"🌅 <b>{titulo} · Real Harvest V3.8.2 ÉLITE</b>",
          f"{now.astimezone(ET_TZ).strftime('%d/%m/%Y %I:%M %p')} ET · Bankroll ${BANKROLL_USD:,.0f} · 1 u = ${BANKROLL_USD * 0.01:,.2f}", ""]
     L.append("<b>Últimas 24 horas</b>")
     L.append(f"• Enviadas: {len(dia)} (🌠 {len(cos(dia))} · 🔍 {len(cal(dia))})")
@@ -2181,7 +2191,8 @@ def enviar_largo(texto: str):
 # ---------------- Exportación CSV ----------------
 
 EXPORT_COLS = ["Fecha_Miami", "ID", "Liga", "Partido", "Mercado", "Seleccion", "Cuota_HRB",
-               "Etiqueta", "ROI_Estimado", "CLV", "Inversion_USD", "Resultado", "Neto_USD"]
+               "Etiqueta", "ROI_Estimado", "CLV", "Inversion_USD", "Resultado", "Neto_USD",
+               "Linea_Cierre", "Cuota_Cierre_HRB", "Fuente_Cierre"]
 
 
 def dec_a_am(dec: float) -> str:
@@ -2211,10 +2222,13 @@ def exportar_csv() -> bytes:
             fecha, r["rh_id"] or "", liga_corta(r["deporte"]), r["juego"], (r["mercado"] or "").upper(), sel,
             dec_a_am(float(r["cuota_entrada"])), etq_corta,
             f"{float(r['roi_entrada']) * 100:.2f}%",
-            f"{float(r['clv_novig_pct']) * 100:.2f}%" if r["clv_novig_pct"] is not None else "",
+            f"{clv_de(r) * 100:+.2f}%" if clv_de(r) is not None else "",
             f"{float(r['stake_usd']):.2f}" if r["stake_usd"] is not None else "",
             r["resultado"] or "PENDIENTE",
             f"{float(r['neto_usd']):.2f}" if r["neto_usd"] is not None else "",
+            (f"{float(r['linea_cierre']):g}" if "linea_cierre" in keys and r["linea_cierre"] is not None else ""),
+            (dec_a_am(float(r["cuota_cierre"])) if r["cuota_cierre"] else ""),
+            (r["fuente_cierre"] or "") if "fuente_cierre" in keys else "",
         ])
     return buf.getvalue().encode("utf-8")
 
@@ -2273,7 +2287,7 @@ def bucle_comandos():
                         send_telegram(importar_historial_csv(datos))
                     except Exception as e:
                         print(f"[IMPORTAR] {type(e).__name__}: {e}")
-                        send_telegram("No pude leer el archivo. Verifica que sea el CSV de señales (señales_rh.csv).")
+                        send_telegram("No pude leer el archivo. Verifica que sea el CSV de tus jugadas (jugadas_rh.csv).")
                     continue
                 txt = msg.get("text") or ""
                 if txt.startswith("/"):
@@ -2376,6 +2390,7 @@ def registrar_sombra(sport, ev, mkey, fam, o, O, p_est, roi, piso, now_utc):
             (sig, now_utc.isoformat(timespec="seconds"), ev["id"], sport, f"{ev['away_team']} @ {ev['home_team']}",
              ev["commence_time"], mkey, fam, o["name"], o.get("point"), round(O, 4), round(p_est, 4), round(roi, 4), round(piso, 4)),
         )
+        agendar_cita("h", sig, sport, ev["id"], ev["commence_time"], mkey, fam, o["name"], o.get("point"), O)
     except Exception as e:
         print(f"[SOMBRA] {type(e).__name__}: {e}")
 
@@ -2726,10 +2741,8 @@ def construir_voz() -> str:
     for c, s in mejores[:3]:
         if s["neto_u"] > 0:
             bien.append(f"{esc(c)}: {s['g']}-{s['p']}-{s['pu']} · {s['neto_u']:+.2f} u — aquí está la cosecha.")
-    clvs = [float(r["clv_novig_pct"]) for r in todas if r["clv_novig_pct"] is not None]
-    if len(clvs) >= 5:
-        pos = sum(1 for x in clvs if x > 0) / len(clvs)
-        (bien if pos >= 0.5 else ajusta).append(f"El cierre se movió a favor en {pos:.0%} de {len(clvs)} señales medidas.")
+    cierre_txt = lineas_cierre(todas)
+    filtro_txt = lineas_filtro_categorias()
 
     # Calibración: lo que el radar ajusta solo
     for g, d in sorted(calibracion_grupos(force=True).items(), key=lambda x: -x[1]["n"]):
@@ -2755,10 +2768,10 @@ def construir_voz() -> str:
         ajusta.append(f"Freno activo: caída de {dd:.1%} desde ${pico:,.2f}. Montos a la mitad hasta tu /aprobar.")
 
     # Lo que el radar pide
-    con_cierre = sum(1 for r in todas if cerr(r) and r["clv_novig_pct"] is not None)
+    con_cierre = sum(1 for r in todas if cerr(r) and clv_de(r) is not None)
     n_cerr = sum(1 for r in todas if cerr(r))
     if n_cerr >= 10 and con_cierre / n_cerr < 0.5:
-        pide.append(f"Solo midió el cierre en {con_cierre} de {n_cerr} señales: necesita escanear más cerca del inicio de los partidos.")
+        pide.append(f"Midió el cierre en {con_cierre} de {n_cerr} señales: faltó Pinnacle o la línea al cierre en el resto.")
     pide += _salud_rag()
     left, spent = STATE.get("credits_left"), STATE.get("daily_credits_spent") or 0
     if left is not None and spent > 50:
@@ -2782,6 +2795,10 @@ def construir_voz() -> str:
 
     L = [f"🌾 <b>LA VOZ DEL RADAR · {datetime.now(ET_TZ).strftime('%d/%m/%Y')}</b>", ""]
     L += ["✅ <b>Lo que salió bien</b>"] + [f"• {x}" for x in (bien or ["Todavía no hay señales cerradas suficientes para celebrar; la cosecha se está sembrando."])]
+    if filtro_txt:
+        L += ["", "🚦 <b>Filtro por categoría (últimas 24 h)</b>"] + [f"• {x}" for x in filtro_txt]
+    if cierre_txt:
+        L += ["", "🎯 <b>Contra el cierre (CLV real vs Pinnacle sin margen)</b>"] + [f"• {x}" for x in cierre_txt]
     if ajusta:
         L += ["", "🔧 <b>Lo que el radar está ajustando</b>"] + [f"• {x}" for x in ajusta]
     if tiempo:
@@ -3102,7 +3119,7 @@ def _pct(x) -> float:
 
 
 def importar_historial_csv(texto: str) -> str:
-    """Carga el CSV de señales cerradas (columnas de señales_rh.csv). Reemplaza el historial anterior."""
+    """Carga el CSV de señales cerradas (columnas de jugadas_rh.csv). Reemplaza el historial anterior."""
     import io
     filas = list(csv.DictReader(io.StringIO(texto)))
     faltan = {"Estado", "Cuota", "ROI", "Mercado", "Liga", "Seleccion"} - set(filas[0].keys() if filas else [])
@@ -3209,6 +3226,252 @@ def medir_regla_spread20() -> list[str]:
 
 # ---------------- Comandos y tareas de fondo ----------------
 
+
+# =====================================================================
+# V3.8.2 ÉLITE — CITAS DE CIERRE · CLV REAL (ideas de Sandy)
+# =====================================================================
+
+CITAS_ON = os.getenv("CITAS_CIERRE", "true").lower() == "true"
+CITA_MIN_1 = int(os.getenv("CITA_CIERRE_MIN", "10"))     # primera cita: minutos antes del inicio
+CITA_MIN_2 = int(os.getenv("CITA_CIERRE_MIN2", "3"))     # segundo intento si faltó Pinnacle o la línea
+CIERRE_MAX_AGE = int(os.getenv("CIERRE_MAX_AGE_SEC", "900"))
+V382_COLS = {"clv_pct": "REAL", "linea_cierre": "REAL", "fuente_cierre": "TEXT", "p_cierre_fair": "REAL"}
+
+
+def _columnas(tabla: str) -> set:
+    return {r["name"] for r in v36_rows(f"PRAGMA table_info({tabla})")}
+
+
+def v382_migrate():
+    v36_exec("""CREATE TABLE IF NOT EXISTS citas_cierre (
+        sig TEXT, tipo TEXT, deporte TEXT, event_id TEXT, commence_utc TEXT, mercado TEXT, fam TEXT,
+        seleccion TEXT, linea REAL, cuota REAL, intento INTEGER DEFAULT 0, estado TEXT DEFAULT 'pendiente',
+        nota TEXT, hecho_utc TEXT, PRIMARY KEY (sig, tipo))""")
+    v36_exec("CREATE INDEX IF NOT EXISTS idx_citas_estado ON citas_cierre(estado, commence_utc)")
+    v36_exec("""CREATE TABLE IF NOT EXISTS eventos_cat (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, categoria TEXT, accion TEXT, n INTEGER, clv REAL, neto REAL)""")
+    for tabla, extra in (("signals", {}), ("sombra", {"cuota_cierre": "REAL"})):
+        cols = _columnas(tabla)
+        for c, t in {**V382_COLS, **extra}.items():
+            if c not in cols:
+                v36_exec(f"ALTER TABLE {tabla} ADD COLUMN {c} {t}")
+    # Señales abiertas de antes de esta versión: también reciben su cita
+    ahora = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for r in v36_rows("SELECT * FROM signals WHERE resultado IS NULL AND clv_pct IS NULL AND commence_utc > ?", (ahora,)):
+        agendar_cita("s", r["sig_id"], r["deporte"], r["event_id"], r["commence_utc"], r["mercado"],
+                     r["market_fam"], r["seleccion"], r["linea"], r["cuota_entrada"])
+
+
+def agendar_cita(tipo, sig, sport, event_id, commence_utc, mercado, fam, seleccion, linea, cuota):
+    if not CITAS_ON or is_period_market(mercado):
+        return
+    try:
+        v36_exec("""INSERT OR IGNORE INTO citas_cierre (sig, tipo, deporte, event_id, commence_utc, mercado, fam,
+                    seleccion, linea, cuota) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                 (sig, tipo, sport, event_id, commence_utc, mercado, fam, seleccion, linea, float(cuota)))
+    except Exception as e:
+        print(f"[CITAS] agendar: {type(e).__name__}: {e}")
+
+
+def clv_de(r):
+    """CLV real (%): la del cierre si existe; si no, el dato anterior en puntos de probabilidad."""
+    keys = r.keys()
+    if "clv_pct" in keys and r["clv_pct"] is not None:
+        return float(r["clv_pct"])
+    if "clv_novig_pct" in keys and r["clv_novig_pct"] is not None:
+        return float(r["clv_novig_pct"])
+    return None
+
+
+def _mercado_cierre(ev: dict, mkey: str, fam: str, sel: str, linea):
+    """Arma las salidas del mercado en la línea de entrada, para medir el cierre justo ahí."""
+    if fam == "totals" and linea is not None:
+        otro = "Under" if sel == "Over" else "Over"
+        return [{"name": sel, "point": linea}, {"name": otro, "point": linea}]
+    if fam == "spreads" and linea is not None:
+        home, away = ev.get("home_team"), ev.get("away_team")
+        otro = home if sel == away else away
+        return [{"name": sel, "point": linea}, {"name": otro, "point": -float(linea)}]
+    if fam == "h2h":
+        for b in ev.get("bookmakers", []):
+            for m in b.get("markets", []):
+                if m.get("key") == mkey and m.get("outcomes"):
+                    return [{"name": o["name"]} for o in m["outcomes"]]
+    return None
+
+
+def cierre_justo(sport: str, ev: dict, mkey: str, fam: str, sel: str, linea, now_utc: datetime):
+    """Probabilidad justa al cierre en la línea de entrada (Pinnacle/afiladas/consenso sin margen).
+    Si la línea se movió, la proyecta con el mismo cálculo de líneas alternativas."""
+    salidas = _mercado_cierre(ev, mkey, fam, sel, linea)
+    if not salidas:
+        return None
+    books = {b["key"]: b for b in ev.get("bookmakers", []) if b.get("key")}
+    ref = build_reference_map(sport, {"key": mkey, "outcomes": salidas}, now_utc, books, now_utc,
+                              age_override=CIERRE_MAX_AGE, skew_override=CIERRE_MAX_AGE)
+    clave = outcome_key({"name": sel, "point": linea} if linea is not None else {"name": sel})
+    if clave not in ref:
+        return None
+    p, fuente, _, _, delta = ref[clave]
+    linea_c = None
+    for bk in ["pinnacle"] + [b for b in SHARP_BOOKS if b != "pinnacle"]:
+        for m in (books.get(bk) or {}).get("markets", []):
+            if m.get("key") == mkey:
+                for o in m.get("outcomes", []):
+                    if o.get("name") == sel and o.get("point") is not None:
+                        linea_c = float(o["point"])
+        if linea_c is not None:
+            break
+    cuota_hrb = None
+    for bk in TARGET_BOOKS:
+        for m in (books.get(bk) or {}).get("markets", []):
+            if m.get("key") == mkey:
+                for o in m.get("outcomes", []):
+                    try:
+                        if outcome_key(o) == clave:
+                            cuota_hrb = float(o["price"])
+                    except Exception:
+                        pass
+    return {"p": p, "fuente": fuente, "linea": linea_c, "cuota_hrb": cuota_hrb, "delta": delta}
+
+
+def _guardar_cierre(r, c, ahora: str):
+    O = float(r["cuota"])
+    clv = c["p"] * O - 1.0                       # CLV real: lo que vale la entrada al precio justo del cierre
+    if r["tipo"] == "s":
+        fila = v36_rows("SELECT p_novig_entrada, cuota_entrada FROM signals WHERE sig_id = ?", (r["sig"],))
+        p_ent = float(fila[0]["p_novig_entrada"]) if fila and fila[0]["p_novig_entrada"] is not None else 1.0 / O
+        clv_price = (O / c["cuota_hrb"] - 1.0) if c["cuota_hrb"] else None
+        v36_exec("""UPDATE signals SET status = 'CLOSED', cuota_cierre = ?, p_cierre_novig = ?, clv_novig_pct = ?,
+                    clv_price_pct = ?, closed_utc = ?, clv_pct = ?, linea_cierre = ?, fuente_cierre = ?, p_cierre_fair = ?
+                    WHERE sig_id = ?""",
+                 (c["cuota_hrb"], round(c["p"], 4), round(c["p"] - p_ent, 4),
+                  round(clv_price, 4) if clv_price is not None else None, ahora, round(clv, 4),
+                  c["linea"], c["fuente"], round(c["p"], 4), r["sig"]))
+    else:
+        v36_exec("""UPDATE sombra SET clv_pct = ?, linea_cierre = ?, fuente_cierre = ?, p_cierre_fair = ?, cuota_cierre = ?
+                    WHERE sig = ?""", (round(clv, 4), c["linea"], c["fuente"], round(c["p"], 4), c["cuota_hrb"], r["sig"]))
+
+
+def procesar_citas(now_utc: datetime | None = None) -> int:
+    if not CITAS_ON:
+        return 0
+    now_utc = now_utc or datetime.now(timezone.utc)
+    ahora = now_utc.isoformat(timespec="seconds")
+    try:
+        pendientes = v36_rows("SELECT * FROM citas_cierre WHERE estado = 'pendiente'")
+    except Exception as e:
+        print(f"[CITAS] lectura: {type(e).__name__}: {e}")
+        return 0
+    por_deporte = {}
+    for r in pendientes:
+        com = parse_iso(r["commence_utc"] or "")
+        if com is None:
+            continue
+        mins = (com - now_utc).total_seconds() / 60.0
+        if mins < -2:
+            v36_exec("UPDATE citas_cierre SET estado = 'sin_cierre', nota = ?, hecho_utc = ? WHERE sig = ? AND tipo = ?",
+                     ("el partido empezó antes de la cita", ahora, r["sig"], r["tipo"]))
+            continue
+        if mins <= (CITA_MIN_1 if (r["intento"] or 0) == 0 else CITA_MIN_2):
+            por_deporte.setdefault(r["deporte"], []).append(r)
+    hechas = 0
+    for sport, filas in por_deporte.items():
+        ids = sorted({r["event_id"] for r in filas})
+        mercados = sorted({r["mercado"] for r in filas})
+        books = list(dict.fromkeys(TARGET_BOOKS + SHARP_BOOKS + REF_BOOKS))[:10]
+        try:
+            data = api_get(f"/sports/{sport}/odds", {
+                "eventIds": ",".join(ids), "markets": ",".join(mercados),
+                "bookmakers": ",".join(books), "oddsFormat": "decimal"}, expected_cost=len(mercados))
+        except Exception as e:
+            print(f"[CITAS] {sport}: {type(e).__name__}: {e}")
+            continue
+        evs = {e.get("id"): e for e in data or []}
+        for r in filas:
+            c = None
+            ev = evs.get(r["event_id"])
+            if ev:
+                try:
+                    c = cierre_justo(sport, ev, r["mercado"], r["fam"], r["seleccion"], r["linea"], now_utc)
+                except Exception as e:
+                    print(f"[CITAS] cálculo: {type(e).__name__}: {e}")
+            if c:
+                _guardar_cierre(r, c, ahora)
+                v36_exec("UPDATE citas_cierre SET estado = 'hecha', hecho_utc = ? WHERE sig = ? AND tipo = ?",
+                         (ahora, r["sig"], r["tipo"]))
+                hechas += 1
+            elif (r["intento"] or 0) == 0:
+                v36_exec("UPDATE citas_cierre SET intento = 1 WHERE sig = ? AND tipo = ?", (r["sig"], r["tipo"]))
+            else:
+                v36_exec("UPDATE citas_cierre SET estado = 'sin_cierre', nota = ?, hecho_utc = ? WHERE sig = ? AND tipo = ?",
+                         ("sin Pinnacle ni consenso confiable al cierre", ahora, r["sig"], r["tipo"]))
+    if hechas:
+        try:
+            fila = v36_rows("SELECT COUNT(*) AS n, AVG(clv_pct) AS a FROM signals WHERE clv_pct IS NOT NULL")[0]
+            STATE["clv_captured"] = int(fila["n"] or 0)
+            STATE["clv_avg_pct"] = round(float(fila["a"] or 0.0) * 100.0, 2)
+        except Exception:
+            pass
+        print(f"[CITAS] {hechas} cierres medidos.")
+    return hechas
+
+
+def _linea_clv(nombre: str, clvs: list) -> str:
+    n = len(clvs)
+    pos = sum(1 for x in clvs if x > 0)
+    return f"{nombre}: le ganó al cierre en {pos} de {n} · CLV promedio {statistics.mean(clvs) * 100:+.2f}%"
+
+
+def lineas_cierre(todas) -> list:
+    """CLV real por tipo: últimas 24 h y acumulado."""
+    L = []
+    hace24 = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
+    try:
+        som = v36_rows("SELECT clv_pct, created_utc FROM sombra WHERE clv_pct IS NOT NULL")
+        sin = v36_rows("SELECT COUNT(*) AS n FROM citas_cierre WHERE estado = 'sin_cierre' AND hecho_utc >= ?", (hace24,))[0]["n"]
+    except Exception:
+        som, sin = [], 0
+    def con(rows, etq=None):
+        return [r for r in rows if (etq is None or r["etiqueta"] == etq) and "clv_pct" in r.keys() and r["clv_pct"] is not None]
+    for titulo, filtro in (("Últimas 24 h", lambda r: (r["closed_utc"] or "") >= hace24), ("Acumulado", lambda r: True)):
+        partes = []
+        val = [r for r in con(todas, ETQ_COSECHA) if filtro(r)]
+        mon = [r for r in con(todas, ETQ_CALIB) if filtro(r)]
+        sh = [r for r in som if titulo == "Acumulado" or (r["created_utc"] or "") >= hace24]
+        if val:
+            partes.append(_linea_clv("🌠 Validadas", [float(r["clv_pct"]) for r in val]))
+        if mon:
+            partes.append(_linea_clv("🔍 Monitoreo", [float(r["clv_pct"]) for r in mon]))
+        if sh:
+            partes.append(_linea_clv("Sombra (bajo el piso)", [float(r["clv_pct"]) for r in sh]))
+        if partes:
+            L.append(f"<b>{titulo}</b>: " + " | ".join(partes))
+    if sin:
+        L.append(f"Sin cierre confiable en {sin} (faltó Pinnacle o el partido empezó antes); no se inventa el dato.")
+    sh_all = [float(r["clv_pct"]) for r in som]
+    if len(sh_all) >= VOZ_MIN_N and statistics.mean(sh_all) > 0:
+        L.append("Las sombras le ganan al cierre en promedio: el piso podría estar dejando cosecha afuera.")
+    return L
+
+
+def lineas_filtro_categorias() -> list:
+    hace24 = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
+    try:
+        evs = v36_rows("SELECT * FROM eventos_cat WHERE ts >= ? ORDER BY ts", (hace24,))
+    except Exception:
+        return []
+    L = []
+    for e in evs:
+        clv = f"{float(e['clv']) * 100:+.2f}%" if e["clv"] is not None else "sin dato"
+        datos = f"{e['n']} cerradas · CLV {clv} · balance {float(e['neto'] or 0):+.2f} u"
+        if e["accion"] == "pausa":
+            L.append(f"⏸️ {esc(e['categoria'])} pasó a 🔍 monitoreo ({datos}). Sus señales siguen llegando para observarlas.")
+        else:
+            L.append(f"▶️ {esc(e['categoria'])} volvió a 🌠 inversión validada ({datos}).")
+    return L
+
+
 def manejar_comando(texto: str):
     cmd = texto.strip().split()[0].split("@")[0].lower()
     if cmd == "/reporte":
@@ -3228,7 +3491,7 @@ def manejar_comando(texto: str):
         if not send_document(f"real_harvest_{dia}.csv", exportar_csv(), "Real Harvest · listo para Google Sheets"):
             send_telegram("No pude enviar el archivo CSV en este momento.")
     elif cmd == "/importar":
-        send_telegram("📦 Para cargar tu experiencia previa, envíame el archivo <b>señales_rh.csv</b> como documento "
+        send_telegram("📦 Para cargar tu experiencia previa, envíame el archivo <b>jugadas_rh.csv</b> como documento "
                       "y escribe <b>/importar</b> en el comentario del archivo.")
     elif cmd in ("/ayuda", "/start"):
         send_telegram("🌾 <b>Comandos</b>\n/voz — la voz del radar\n/reporte — voz + números\n/export — CSV para Google Sheets\n"
@@ -3244,6 +3507,10 @@ def tareas_fondo():
         meta_set("ultimo_latido", datetime.now(timezone.utc).isoformat(timespec="seconds"))
     except Exception:
         pass
+    try:
+        procesar_citas()
+    except Exception as e:
+        print(f"[CITAS] {type(e).__name__}: {e}")
     try:
         liquidar_resultados()
     except Exception as e:
@@ -3401,17 +3668,19 @@ def scanner_loop():
         v36_migrate()
         v37_migrate()
         v38_migrate()
+        v382_migrate()
         registrar_arranque()
     except Exception as e:
         print(f"[V3.6] migración: {type(e).__name__}: {e}")
     rehydrate_memory_from_db()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.8.1 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V3.8.2 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"Bankroll: <b>${BANKROLL_USD:,.0f}</b> · Micro {TIER_STAKE_PCT['micro']:.1%} · Base {TIER_STAKE_PCT['base']:.1%} · Alto/Élite {TIER_STAKE_PCT['alto']:.1%} · tope {MAX_EVENT_PCT:.0%} por partido\n"
         f"🌠 Inversión validada: 2.5%–4.9% (o 5%+ con Pinnacle exacta), sin Alt-Lines · Kelly calibrado (inversión mínima ${MIN_INVERSION_USD:,.2f}) · freno {FRENO_DD:.0%}\n"
         f"Cierre {CIERRE_HOUR_ET}:00 AM · Voz y reporte {REPORT_HOUR_ET}:00 AM ET · /voz /reporte /export /aprobar /importar\n"
         f"Biblioteca: {PINECONE_NAMESPACE} · lectura enfocada por deporte {RAG_MIN}-{RAG_MAX} · regla spreads +{SPREAD_GRANDE:g} sin Pinnacle → 🔍\n"
+        f"🎯 Cierre: citas {CITA_MIN_1} y {CITA_MIN_2} min antes · CLV real vs Pinnacle/consenso sin margen\n"
         f"Una señal por partido y mercado: <b>{'ON' if ONE_PICK_PER_MARKET else 'OFF'}</b> (excepción desde <b>{SAME_MARKET_OVERRIDE_ROI:.0%}</b> ROI)\n"
         f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro Biblioteca: <b>OBLIGATORIO</b>\n"
         f"CLV + Kelly Dinámico: <b>{'ON' if CLV_ENABLED else 'OFF'}</b> | Persistencia: <b>{esc((DATA_DIR.split() or [DATA_DIR])[0])}</b>\n"
