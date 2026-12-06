@@ -1,5 +1,7 @@
 """
-Real Harvest Radar V3.7.2 ÉLITE (5 dic 2026) — dónde empieza la cosecha por deporte y mercado (con el porqué) y patrones diarios.
+Real Harvest Radar V3.8 ÉLITE (6 dic 2026) — /importar historial (medio peso), lectura inteligente de la biblioteca,
+regla fija spreads +20 sin Pinnacle → 🔍, líneas de cuarto, solo mercados principales.
+V3.7.2 (5 dic 2026) — dónde empieza la cosecha por deporte y mercado (con el porqué) y patrones diarios.
 V3.7.1 — compara Kelly núcleo vs calibrado y sugiere programación por área.
 V3.7 — La voz del radar (idea de Sandy): cierre 4:00 AM, autodiagnóstico,
 Kelly calibrado con incertidumbre, jugadas sombra, propuestas de piso y freno del 10% con /aprobar.
@@ -66,6 +68,58 @@ except Exception as e:
 
 AUDIT_CACHE = {}
 
+# V3.8: lectura inteligente (idea de Sandy: "que lea lo necesario")
+RAG_BUSCAR = int(os.getenv("RAG_BUSCAR", "15"))
+RAG_MIN = int(os.getenv("RAG_MIN", "3"))
+RAG_MAX = int(os.getenv("RAG_MAX", "12"))
+RAG_SIM_MIN = float(os.getenv("RAG_SIM_MIN", "0.40"))
+RAG_GAP = float(os.getenv("RAG_GAP", "0.08"))   # solo fragmentos cercanos al mejor
+FICHA_DEPORTE = {
+    "basketball_nba": "NBA - basketball_nba (ficha de deporte)",
+    "basketball_ncaab": "NCAAB - basketball_ncaab baloncesto universitario masculino (ficha de deporte)",
+    "basketball_ncaaw": "NCAAW - basketball_ncaaw baloncesto universitario femenino (ficha de deporte)",
+    "americanfootball_nfl": "NFL - americanfootball_nfl (ficha de deporte)",
+    "americanfootball_ncaaf": "NCAAF - americanfootball_ncaaf fútbol americano universitario (ficha de deporte)",
+    "icehockey_nhl": "NHL - icehockey_nhl (ficha de deporte)",
+    "soccer_epl": "Premier League - soccer_epl (ficha de deporte)",
+    "soccer_spain_la_liga": "La Liga y Serie A - soccer_spain_la_liga, soccer_italy_serie_a (ficha de deporte)",
+    "soccer_italy_serie_a": "La Liga y Serie A - soccer_spain_la_liga, soccer_italy_serie_a (ficha de deporte)",
+    "soccer_uefa_champs_league": "Champions League - soccer_uefa_champs_league (ficha de deporte)",
+}
+FICHA_KELLY = "Edward O. Thorp - Beat the Dealer y el Kelly en la práctica (ficha profunda)"
+
+
+def lectura_inteligente(vector, deporte: str) -> list:
+    """Devuelve los fragmentos realmente relevantes: entre RAG_MIN y RAG_MAX, cerca del mejor,
+    y siempre la ficha del deporte y un principio de Kelly."""
+    res = rh_index.query(vector=vector, top_k=RAG_BUSCAR, namespace=PINECONE_NAMESPACE, include_metadata=True)
+    matches = list(getattr(res, "matches", []) or [])
+    if not matches:
+        return []
+    mejor = float(getattr(matches[0], "score", 0) or 0)
+    corte = max(RAG_SIM_MIN, mejor - RAG_GAP)
+    elegidos = [m for m in matches if float(getattr(m, "score", 0) or 0) >= corte][:RAG_MAX]
+    if len(elegidos) < RAG_MIN:
+        elegidos = matches[:RAG_MIN]
+    titulos = {(getattr(m, "metadata", None) or {}).get("title") for m in elegidos}
+    for obligatorio in (FICHA_DEPORTE.get(deporte), FICHA_KELLY):
+        if obligatorio and obligatorio not in titulos:
+            try:
+                extra = rh_index.query(vector=vector, top_k=1, namespace=PINECONE_NAMESPACE, include_metadata=True,
+                                       filter={"title": {"$eq": obligatorio}})
+                em = list(getattr(extra, "matches", []) or [])
+                if em:
+                    elegidos.append(em[0])
+                    titulos.add(obligatorio)
+            except Exception as e:
+                print(f"[RAG] ficha obligatoria: {type(e).__name__}: {e}")
+    return elegidos
+
+
+def titulo_corto(t: str) -> str:
+    t = str(t or "")
+    return t.split(" - ")[0].split(" (")[0][:28]
+
 
 def auditar_con_biblioteca(alerta: dict) -> dict:
     """Filtro obligatorio contra los 92 libros. Sin aprobación explícita, bloquea la señal."""
@@ -97,20 +151,20 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
             input=query_text,
             dimensions=1024,
         )
-        res = rh_index.query(
-            vector=emb_resp.data[0].embedding,
-            top_k=6,
-            namespace=PINECONE_NAMESPACE,
-            include_metadata=True,
-        )
+        elegidos = lectura_inteligente(emb_resp.data[0].embedding, str(alerta.get("deporte")))
         chunks = []
         try:
-            _sc = [float(getattr(m_, "score", 0) or 0) for m_ in (getattr(res, "matches", []) or [])]
+            _sc = [float(getattr(m_, "score", 0) or 0) for m_ in elegidos]
             if _sc:
                 RAG_SCORES.setdefault(str(alerta.get("deporte")), []).append(max(_sc))
         except Exception:
             pass
-        for match in getattr(res, "matches", []) or []:
+        libros = []
+        for match in elegidos:
+            tc = titulo_corto((getattr(match, "metadata", None) or {}).get("title"))
+            if tc and tc not in libros:
+                libros.append(tc)
+        for match in elegidos:
             meta = getattr(match, "metadata", None) or {}
             txt = meta.get("text") or meta.get("chunk_text") or ""
             if txt:
@@ -153,6 +207,8 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
             "aprobada": bool(parsed.get("aprobada", False)),
             "resumen": str(parsed.get("resumen", "Dictamen de biblioteca generado.")),
             "principio_clave": str(parsed.get("principio_clave", "Valor Esperado (+EV)")),
+            "n_frag": len(chunks),
+            "libros": libros,
         }
         AUDIT_CACHE[cache_key] = result
         return result
@@ -185,13 +241,9 @@ SPORTS = [
     if s.strip()
 ]
 
-DEFAULT_MARKETS = (
-    "h2h,spreads,totals,"
-    "h2h_h1,spreads_h1,totals_h1,"
-    "h2h_h2,spreads_h2,totals_h2,"
-    "h2h_q1,spreads_q1,totals_q1,"
-    "h2h_q2,spreads_q2,totals_q2"
-)
+# V3.8: solo mercados principales. Mitades, cuartos y jugadores no llegan por /odds (respondían error en cada ciclo);
+# se abrirán partido a partido en una fase posterior.
+DEFAULT_MARKETS = "h2h,spreads,totals"
 MARKETS = os.getenv("MARKETS", DEFAULT_MARKETS)
 
 PERIOD_MARKET_PREFIXES = ("h2h_h1", "spreads_h1", "totals_h1", "h2h_h2", "spreads_h2", "totals_h2", "h2h_q1", "spreads_q1", "totals_q1", "h2h_q2", "spreads_q2", "totals_q2")
@@ -290,7 +342,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V3.7.2-ELITE",
+    "version": "V3.8-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -1632,7 +1684,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 notas.append("🔁 ACTUALIZACIÓN de una señal ya enviada (mejoró la cuota o el ROI): no es una jugada nueva.")
 
             notas.append(
-                f"📚 <b>Biblioteca (92 libros):</b> {esc(auditoria.get('resumen', ''))} "
+                f"📚 <b>Biblioteca ({auditoria.get('n_frag', 0)} fragmentos: "
+                f"{esc(', '.join((auditoria.get('libros') or [])[:5]))}):</b> {esc(auditoria.get('resumen', ''))} "
                 f"(<i>Base: {esc(auditoria.get('principio_clave', ''))}</i>)"
             )
 
@@ -1640,11 +1693,12 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             categoria = make_categoria(sport, fam, tier_code)
             factor_nucleo = effective_k_factor
             p_cal, roi_cal, kelly_cal, n_cal, mult_inc = kelly_calibrado(sport, fam, p_est, O, q_push, factor_nucleo)
-            etiqueta, motivo_etq = decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport, roi_cal)
+            etiqueta, motivo_etq = decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport, roi_cal, o.get("point"))
+            regla = "spread20" if motivo_etq == MOTIVO_SPREAD20 else None
             used_tier = (ev_rec_existing or {}).get("tier_pct_sum", 0.0) if ev_rec_existing else 0.0
             stake_usd, stake_tier_pct = stake_usd_calibrado(tier_code, used_tier, kelly_cal if KELLY_CALIBRADO else effective_stake_f)
             notas.insert(0, f"🧮 Kelly calibrado: p ajustada <b>{p_cal:.1%}</b> · ROI calibrado <b>{roi_cal:+.1%}</b> · "
-                            f"evidencia {n_cal} jugadas · confianza {mult_inc:.2f}"
+                            f"evidencia {n_cal:.0f} jugadas · confianza {mult_inc:.2f}"
                             + (" · 🛑 freno activo (½)" if freno_factor() < 1 else ""))
             rh_id = (SIG_RHID.get(sig) if es_actualizacion else None) or next_rh_id(now_utc)
             if etiqueta == ETQ_COSECHA:
@@ -1708,8 +1762,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                     try:
                         v36_exec(
                             "UPDATE signals SET rh_id = ?, etiqueta = ?, categoria = ?, alt_delta = ?, "
-                            "stake_tier_pct = ?, stake_usd = ? WHERE sig_id = ? AND rh_id IS NULL",
-                            (rh_id, etiqueta, categoria, round(alt_delta, 2), stake_tier_pct, stake_usd, sig),
+                            "stake_tier_pct = ?, stake_usd = ?, regla = ? WHERE sig_id = ? AND rh_id IS NULL",
+                            (rh_id, etiqueta, categoria, round(alt_delta, 2), stake_tier_pct, stake_usd, regla, sig),
                         )
                     except Exception as e:
                         print(f"[V3.6] registro: {type(e).__name__}: {e}")
@@ -1772,6 +1826,7 @@ V36_COLUMNS = {
     "neto_usd": "REAL",
     "neto_u": "REAL",
     "settled_utc": "TEXT",
+    "regla": "TEXT",
 }
 
 V36_STATE = {"last_settle": 0.0, "last_bg": 0.0, "cat_cache_ts": 0.0, "cat_cache": {}}
@@ -1877,7 +1932,37 @@ def categoria_estado(categoria: str) -> str:
 
 # ---------------- Liquidación de resultados (/scores) ----------------
 
+def es_linea_cuarto(point) -> bool:
+    """Líneas como -0.25, +0.75 o 2.25: la apuesta se divide en dos mitades."""
+    try:
+        x = float(point) * 4
+    except (TypeError, ValueError):
+        return False
+    return abs(x - round(x)) < 1e-9 and int(round(x)) % 2 != 0
+
+
 def grade_pick(sport: str, mkey: str, sel: str, point, home: str, away: str, scores: dict):
+    """V3.8: las líneas de cuarto se califican como dos mitades (MEDIA GANADA / MEDIA PERDIDA)."""
+    fam = market_family(mkey)
+    if fam in ("spreads", "totals") and point is not None and es_linea_cuarto(point):
+        a = grade_una(sport, mkey, sel, float(point) - 0.25, home, away, scores)
+        b = grade_una(sport, mkey, sel, float(point) + 0.25, home, away, scores)
+        if a is None or b is None:
+            return None
+        par = {a, b}
+        if par == {"GANADA"}:
+            return "GANADA"
+        if par == {"PERDIDA"}:
+            return "PERDIDA"
+        if par == {"GANADA", "PUSH"}:
+            return "MEDIA GANADA"
+        if par == {"PERDIDA", "PUSH"}:
+            return "MEDIA PERDIDA"
+        return "PUSH"
+    return grade_una(sport, mkey, sel, point, home, away, scores)
+
+
+def grade_una(sport: str, mkey: str, sel: str, point, home: str, away: str, scores: dict):
     if home not in scores or away not in scores:
         return None
     hs, as_ = scores[home], scores[away]
@@ -2000,7 +2085,7 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
     cos = lambda rows: [r for r in rows if r["etiqueta"] == ETQ_COSECHA]
     cal = lambda rows: [r for r in rows if r["etiqueta"] == ETQ_CALIB]
 
-    L = [f"🌅 <b>{titulo} · Real Harvest V3.6 ÉLITE</b>",
+    L = [f"🌅 <b>{titulo} · Real Harvest V3.8 ÉLITE</b>",
          f"{now.astimezone(ET_TZ).strftime('%d/%m/%Y %I:%M %p')} ET · Bankroll ${BANKROLL_USD:,.0f} · 1 u = ${BANKROLL_USD * 0.01:,.2f}", ""]
     L.append("<b>Últimas 24 horas</b>")
     L.append(f"• Enviadas: {len(dia)} (⭐ {len(cos(dia))} · 🔍 {len(cal(dia))})")
@@ -2150,6 +2235,16 @@ def bucle_comandos():
                 msg = upd.get("message") or {}
                 if str(msg.get("chat", {}).get("id")) != TELEGRAM_CHAT_ID:
                     continue
+                doc = msg.get("document")
+                cap = (msg.get("caption") or "").strip().lower()
+                if doc and cap.startswith("/importar"):
+                    try:
+                        datos = descargar_archivo_telegram(doc["file_id"]).decode("utf-8-sig")
+                        send_telegram(importar_historial_csv(datos))
+                    except Exception as e:
+                        print(f"[IMPORTAR] {type(e).__name__}: {e}")
+                        send_telegram("No pude leer el archivo. Verifica que sea el CSV de jugadas (jugadas_rh.csv).")
+                    continue
                 txt = msg.get("text") or ""
                 if txt.startswith("/"):
                     try:
@@ -2269,26 +2364,44 @@ def calibracion_grupos(force: bool = False) -> dict:
                              WHERE resultado IN ('GANADA','PERDIDA')""")
     except Exception:
         return CAL_CACHE["grupos"]
-    for r in list(rows) + list(rows_s):
-        g = grupo_de(r["deporte"], r["market_fam"] or "")
-        d = grupos.setdefault(g, {"n": 0, "w": 0, "p": 0.0})
-        d["n"] += 1
-        d["w"] += 1 if r["resultado"] == "GANADA" else 0
-        d["p"] += float(r["p_ref_entrada"])
-    for g, d in grupos.items():
-        n = d["n"]
-        d["wr"] = d["w"] / n
-        d["p_media"] = d["p"] / n
-        peso = n / (n + CAL_PRIOR_N)
-        d["ajuste"] = peso * (d["wr"] - d["p_media"])     # corrección de probabilidad (encogida)
-        d["sigma"] = max(CAL_SIGMA_MIN, CAL_SIGMA0 * math.sqrt(CAL_PRIOR_N / (n + CAL_PRIOR_N)))
-    CAL_CACHE.update(ts=time.monotonic(), grupos=grupos)
+    try:
+        rows_h = v36_rows("""SELECT deporte, fam AS market_fam, p_ref AS p_ref_entrada, resultado FROM historial
+                             WHERE resultado IN ('GANADA','PERDIDA')""")
+    except Exception:
+        rows_h = []
+    def armar(filas_pesadas):
+        out = {}
+        for r, peso_r in filas_pesadas:
+            g = grupo_de(r["deporte"], r["market_fam"] or "")
+            d = out.setdefault(g, {"n": 0.0, "w": 0.0, "p": 0.0})
+            d["n"] += peso_r
+            d["w"] += peso_r if r["resultado"] == "GANADA" else 0.0
+            d["p"] += peso_r * float(r["p_ref_entrada"])
+        for g, d in out.items():
+            n = d["n"]
+            d["wr"] = d["w"] / n
+            d["p_media"] = d["p"] / n
+            peso = n / (n + CAL_PRIOR_N)
+            d["ajuste"] = peso * (d["wr"] - d["p_media"])     # corrección de probabilidad (encogida)
+            d["sigma"] = max(CAL_SIGMA_MIN, CAL_SIGMA0 * math.sqrt(CAL_PRIOR_N / (n + CAL_PRIOR_N)))
+        return out
+    vivas = [(x, 1.0) for x in list(rows) + list(rows_s)]
+    grupos = armar(vivas + [(x, HIST_PESO) for x in rows_h])   # diagnóstico de la voz (con experiencia previa)
+    vivo = armar(vivas)                                         # dinero: solo jugadas del sistema actual
+    CAL_CACHE.update(ts=time.monotonic(), grupos=grupos, vivo=vivo)
     return grupos
+
+
+def calibracion_vivo() -> dict:
+    """V3.8: el monto y la etiqueta solo se corrigen con jugadas en vivo; la experiencia previa
+    alimenta el diagnóstico, los pisos y los patrones, pero no mueve dinero hasta confirmarse."""
+    calibracion_grupos()
+    return CAL_CACHE.get("vivo", {})
 
 
 def kelly_calibrado(sport, fam, p_est, O, q_push, factor_nucleo):
     """Devuelve (p_cal, roi_cal, stake_pct, n_evidencia, mult_incertidumbre)."""
-    g = calibracion_grupos().get(grupo_de(sport, fam), {})
+    g = calibracion_vivo().get(grupo_de(sport, fam), {})
     n = g.get("n", 0)
     p_cal = min(0.97, max(0.03, p_est + g.get("ajuste", 0.0)))
     sigma = g.get("sigma", CAL_SIGMA0)
@@ -2344,11 +2457,13 @@ def revisar_freno():
 
 # ---------------- Etiqueta (con piso por grupo y calibración) ----------------
 
-def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", roi_cal=None):
+def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", roi_cal=None, linea=None):
     if is_period_market(mkey) or fam not in ("spreads", "totals", "h2h"):
         return ETQ_CALIB, "mercado de periodo"
     if alt_delta > 0:
         return ETQ_CALIB, "línea alternativa (proyectada)"
+    if es_spread_grande(fam, linea, source):
+        return ETQ_CALIB, MOTIVO_SPREAD20
     if fam == "h2h" and O < COSECHA_H2H_MIN_DEC:
         return ETQ_CALIB, "moneyline más cargado que -110"
     piso = COSECHA_ROI_MIN + (piso_offset(sport, fam) if sport else 0.0)
@@ -2419,19 +2534,24 @@ def liquidar_resultados(force: bool = False) -> int:
                 res = grade_pick(sport, r["mercado"], r["seleccion"], r["linea"], ev.get("home_team"), ev.get("away_team"), scores)
                 if res is None:
                     continue
+                mitad = 1.0
+                if res in ("MEDIA GANADA", "MEDIA PERDIDA"):
+                    res, mitad = ("GANADA" if res == "MEDIA GANADA" else "PERDIDA"), 0.5
                 if tipo == "s":
                     O = float(r["cuota_entrada"])
-                    stake = float(r["stake_usd"] or 0.0)
+                    stake = float(r["stake_usd"] or 0.0) * mitad
                     neto = stake * (O - 1.0) if res == "GANADA" else (-stake if res == "PERDIDA" else 0.0)
                     unidad = BANKROLL_USD * 0.01
                     marcador = f"{ev.get('away_team')} {scores.get(ev.get('away_team'), 0):g} - {scores.get(ev.get('home_team'), 0):g} {ev.get('home_team')}"
+                    if mitad < 1:
+                        marcador += " (línea de cuarto: media)"
                     v36_exec(
                         "UPDATE signals SET resultado = ?, marcador = ?, neto_usd = ?, neto_u = ?, settled_utc = ? WHERE sig_id = ?",
                         (res, marcador, round(neto, 2), round(neto / unidad, 3) if unidad else None, ahora, r["sig_id"]),
                     )
                 else:
                     O = float(r["cuota"])
-                    neto_u = (O - 1.0) if res == "GANADA" else (-1.0 if res == "PERDIDA" else 0.0)
+                    neto_u = ((O - 1.0) if res == "GANADA" else (-1.0 if res == "PERDIDA" else 0.0)) * mitad
                     v36_exec("UPDATE sombra SET resultado = ?, neto_u = ?, settled_utc = ? WHERE sig = ?",
                              (res, round(neto_u, 3), ahora, r["sig"]))
                 cerradas += 1
@@ -2488,7 +2608,7 @@ def generar_propuestas() -> list[str]:
         if info and abs(info["corte"] - actual) >= 0.005 and info["n_arriba"] >= 20:
             # paso gradual: baja como máximo 0.5 puntos por vez y sube hasta 1 punto (subir protege)
             propuesta = round(actual + max(-0.005, min(0.01, info["corte"] - actual)), 4)
-            motivo = (f"desde {info['corte']:.1%} van {info['roi_arriba']:+.1%} en {info['n_arriba']}"
+            motivo = (f"desde {info['corte']:.1%} van {info['roi_arriba']:+.1%} en {info['n_arriba']:.0f}"
                       + (f" y por debajo {info['roi_abajo']:+.1%}" if info["roi_abajo"] is not None else "")
                       + f": mover el piso de {actual:.1%} a {propuesta:.1%}"
                       + (f" (paso gradual hacia {info['corte']:.1%})" if abs(propuesta - info["corte"]) > 1e-9 else ""))
@@ -2576,14 +2696,16 @@ def construir_voz() -> str:
     # Calibración: lo que el radar ajusta solo
     for g, d in sorted(calibracion_grupos(force=True).items(), key=lambda x: -x[1]["n"]):
         if d["n"] < VOZ_MIN_N:
-            tiempo.append(f"{g}: {d['n']} jugadas cerradas; el radar opinará con {VOZ_MIN_N}.")
+            tiempo.append(f"{g}: {d['n']:.0f} jugadas cerradas; el radar opinará con {VOZ_MIN_N}.")
             continue
         dif = d["wr"] - d["p_media"]
-        txt = f"{g}: estimó {d['p_media']:.1%} y se ganó {d['wr']:.1%} en {d['n']}"
+        txt = f"{g}: estimó {d['p_media']:.1%} y se ganó {d['wr']:.1%} en {d['n']:.0f}"
+        n_vivo = CAL_CACHE.get("vivo", {}).get(g, {}).get("n", 0)
+        pendiente = "" if n_vivo >= VOZ_MIN_N else f" (el monto se ajusta cuando lo confirme en vivo: {n_vivo:.0f}/{VOZ_MIN_N})"
         if dif >= 0.01:
-            bien.append(txt + f" — acierta más de lo que promete; el radar sube su probabilidad {d['ajuste'] * 100:+.1f} pts.")
+            bien.append(txt + f" — acierta más de lo que promete; el radar sube su probabilidad {d['ajuste'] * 100:+.1f} pts{pendiente}.")
         elif dif <= -0.01:
-            ajusta.append(txt + f" — promete más de lo que da; el radar baja su probabilidad {d['ajuste'] * 100:+.1f} pts y apuesta menos ahí.")
+            ajusta.append(txt + f" — promete más de lo que da; el radar baja su probabilidad {d['ajuste'] * 100:+.1f} pts y apuesta menos ahí{pendiente}.")
         else:
             bien.append(txt + " — bien calibrado.")
     try:
@@ -2628,6 +2750,13 @@ def construir_voz() -> str:
         L += ["", "⏳ <b>Lo que necesita tiempo</b>"] + [f"• {x}" for x in tiempo[:6]]
     if pide:
         L += ["", "🙋 <b>Lo que el radar pide</b>"] + [f"• {x}" for x in pide]
+    h = resumen_historial()
+    if h["n"]:
+        L += ["", f"📦 <b>Experiencia previa</b> (medio peso): {h['n']} jugadas ({h['g']}-{h['p']}-{h['pu']}) · "
+                  f"⭐ {h['sg']}-{h['sp']} ({h['sroi']:+.1%})"]
+    regla = medir_regla_spread20()
+    if regla:
+        L += ["", f"🧪 <b>Regla fija: spreads de más de {SPREAD_GRANDE:g} sin Pinnacle → 🔍</b>"] + [f"• {x}" for x in regla]
     if lineas_piso or sin_piso:
         L += ["", "📏 <b>Dónde empieza la cosecha</b>"] + [f"• {x}" for x in lineas_piso + sin_piso]
     if pats:
@@ -2773,10 +2902,13 @@ def _datos_grupos():
     try:
         for r in v36_rows("SELECT deporte, market_fam, roi_entrada, p_ref_entrada, cuota_entrada, resultado FROM signals WHERE resultado IN ('GANADA','PERDIDA','PUSH')"):
             grupos.setdefault(grupo_de(r["deporte"], r["market_fam"] or ""), []).append(
-                (float(r["roi_entrada"]), float(r["p_ref_entrada"] or 0), float(r["cuota_entrada"]), r["resultado"]))
+                (float(r["roi_entrada"]), float(r["p_ref_entrada"] or 0), float(r["cuota_entrada"]), r["resultado"], 1.0))
         for r in v36_rows("SELECT deporte, fam, roi, p_ref, cuota, resultado FROM sombra WHERE resultado IN ('GANADA','PERDIDA','PUSH')"):
             grupos.setdefault(grupo_de(r["deporte"], r["fam"] or ""), []).append(
-                (float(r["roi"]), float(r["p_ref"] or 0), float(r["cuota"]), r["resultado"]))
+                (float(r["roi"]), float(r["p_ref"] or 0), float(r["cuota"]), r["resultado"], 1.0))
+        for r in v36_rows("SELECT deporte, fam, roi, p_ref, cuota, resultado FROM historial WHERE resultado IN ('GANADA','PERDIDA','PUSH')"):
+            grupos.setdefault(grupo_de(r["deporte"], r["fam"] or ""), []).append(
+                (float(r["roi"]), float(r["p_ref"] or 0), float(r["cuota"]), r["resultado"], HIST_PESO))
     except Exception as e:
         print(f"[PISO] {type(e).__name__}: {e}")
     return grupos
@@ -2784,28 +2916,33 @@ def _datos_grupos():
 
 def piso_rentable(filas):
     """Busca el corte de ventaja que deja más ganancia total por encima (con muestra suficiente)."""
+    W = lambda f: f[4] if len(f) > 4 else 1.0          # peso: 1 en vivo, medio en experiencia previa
     mejor = None
     for c in PISO_CORTES:
         arriba = [f for f in filas if f[0] >= c]
-        if len(arriba) < PISO_MIN_N:
+        n_arr = sum(W(f) for f in arriba)
+        if n_arr < PISO_MIN_N:
             continue
-        tot = sum(_k(f[3], f[2]) for f in arriba)
+        tot = sum(W(f) * _k(f[3], f[2]) for f in arriba)
         if mejor is None or tot > mejor["total"] + 1e-9:
             abajo = [f for f in filas if f[0] < c]
-            mejor = {"corte": c, "total": tot, "n_arriba": len(arriba), "roi_arriba": tot / len(arriba),
-                     "n_abajo": len(abajo), "roi_abajo": (sum(_k(f[3], f[2]) for f in abajo) / len(abajo)) if abajo else None}
+            n_ab = sum(W(f) for f in abajo)
+            mejor = {"corte": c, "total": tot, "n_arriba": n_arr, "roi_arriba": tot / n_arr,
+                     "n_abajo": n_ab, "roi_abajo": (sum(W(f) * _k(f[3], f[2]) for f in abajo) / n_ab) if n_ab else None}
     if not mejor or mejor["total"] <= 0:
         return None
     dec = [f for f in filas if f[3] in ("GANADA", "PERDIDA") and f[1] > 0]
     if dec:
-        mejor["p_media"] = statistics.mean(f[1] for f in dec)
-        mejor["wr"] = sum(1 for f in dec if f[3] == "GANADA") / len(dec)
+        wd = sum(W(f) for f in dec)
+        mejor["p_media"] = sum(W(f) * f[1] for f in dec) / wd
+        mejor["wr"] = sum(W(f) for f in dec if f[3] == "GANADA") / wd
     banda_txt = None
     mejor_b = None
     for lo, hi, txt in BANDAS_P:
         b = [f for f in filas if lo <= f[1] < hi]
-        if len(b) >= 10:
-            r_ = sum(_k(f[3], f[2]) for f in b) / len(b)
+        wb = sum(W(f) for f in b)
+        if wb >= 10:
+            r_ = sum(W(f) * _k(f[3], f[2]) for f in b) / wb
             if r_ > 0 and (mejor_b is None or r_ > mejor_b):
                 mejor_b, banda_txt = r_, txt
     mejor["banda"] = banda_txt
@@ -2815,8 +2952,8 @@ def piso_rentable(filas):
 def explicar_piso(g, info) -> str:
     t = f"<b>{g}: rentable desde {info['corte']:.1%}.</b> "
     if info["roi_abajo"] is not None and info["n_abajo"] >= 10:
-        t += f"Por debajo van {info['roi_abajo']:+.1%} ({info['n_abajo']}); "
-    t += ("d" if info["roi_abajo"] is not None and info["n_abajo"] >= 10 else "D") + f"esde {info['corte']:.1%} van {info['roi_arriba']:+.1%} por jugada en {info['n_arriba']}. "
+        t += f"Por debajo van {info['roi_abajo']:+.1%} ({info['n_abajo']:.0f}); "
+    t += ("d" if info["roi_abajo"] is not None and info["n_abajo"] >= 10 else "D") + f"esde {info['corte']:.1%} van {info['roi_arriba']:+.1%} por jugada en {info['n_arriba']:.0f}. "
     if "p_media" in info:
         d = info["p_media"] - info["wr"]
         if d >= 0.01:
@@ -2882,6 +3019,156 @@ def patrones():
     return salida
 
 
+
+# =====================================================================
+# V3.8 ÉLITE — EXPERIENCIA PREVIA (/importar) · REGLA SPREADS +20 · MEDICIÓN EN VIVO
+# =====================================================================
+
+SPREAD_GRANDE = float(os.getenv("SPREAD_GRANDE", "20"))
+MOTIVO_SPREAD20 = "spread de más de 20 puntos sin Pinnacle (regla fija)"
+HIST_PESO = float(os.getenv("HIST_PESO", "0.5"))     # la experiencia previa vale la mitad que una jugada nueva
+LIGA_IMPORT = {"NCAAB": "basketball_ncaab", "NBA": "basketball_nba", "NCAAW": "basketball_ncaaw",
+               "NFL": "americanfootball_nfl", "NCAAF": "americanfootball_ncaaf", "NHL": "icehockey_nhl",
+               "EPL": "soccer_epl", "LALIGA": "soccer_spain_la_liga", "SERIEA": "soccer_italy_serie_a",
+               "UCL": "soccer_uefa_champs_league"}
+
+
+def es_spread_grande(fam, linea, source) -> bool:
+    try:
+        return fam == "spreads" and linea is not None and abs(float(linea)) > SPREAD_GRANDE and not str(source).startswith("Pinnacle")
+    except (TypeError, ValueError):
+        return False
+
+
+def v38_migrate():
+    with DB_LOCK:
+        conn = _db()
+        try:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS historial (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, fila INTEGER, deporte TEXT, fam TEXT, evento TEXT,
+                    seleccion TEXT, linea REAL, cuota REAL, roi REAL, p_ref REAL, alt_delta REAL, fuente TEXT,
+                    resultado TEXT, estrella INTEGER, importado_utc TEXT
+                )
+            """)
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def _pct(x) -> float:
+    try:
+        return float(str(x).replace("%", "").replace(",", ".").strip()) / 100
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def importar_historial_csv(texto: str) -> str:
+    """Carga el CSV de jugadas cerradas (columnas de jugadas_rh.csv). Reemplaza el historial anterior."""
+    import io
+    filas = list(csv.DictReader(io.StringIO(texto)))
+    faltan = {"Estado", "Cuota", "ROI", "Mercado", "Liga", "Seleccion"} - set(filas[0].keys() if filas else [])
+    if faltan:
+        return f"El archivo no tiene las columnas: {', '.join(sorted(faltan))}."
+    ahora = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    regs = []
+    for f in filas:
+        est = (f.get("Estado") or "").strip().upper()
+        if est not in ("GANADA", "PERDIDA", "PUSH"):
+            continue
+        try:
+            am = int(str(f["Cuota"]).replace("+", "").strip())
+        except ValueError:
+            continue
+        O = 1 + am / 100 if am > 0 else 1 + 100 / abs(am)
+        roi = _pct(f.get("ROI"))
+        nota = f.get("Nota") or ""
+        m_alt = re.search(r"Alt Δ\s*([\d.]+)", nota)
+        alt = float(m_alt.group(1)) if m_alt else 0.0
+        sel = f.get("Seleccion") or ""
+        m_l = re.search(r"([+-]?\d+(?:\.\d+)?)\s*$", sel)
+        linea = float(m_l.group(1)) if m_l else None
+        fam = (f.get("Mercado") or "").strip().lower()
+        fuente = "Pinnacle (Power)" if "Pinnacle directo" in nota else "Multi-Sharp (Power)"
+        estrella = (alt == 0 and not (fam == "h2h" and O < COSECHA_H2H_MIN_DEC)
+                    and not es_spread_grande(fam, linea, fuente)
+                    and ((COSECHA_ROI_MIN <= roi < COSECHA_ROI_MAX) or (roi >= COSECHA_ROI_MAX and fuente.startswith("Pinnacle"))))
+        deporte = LIGA_IMPORT.get((f.get("Liga") or "").strip().upper(), (f.get("Liga") or "").strip().lower())
+        regs.append((int(f.get("Fila") or 0), deporte, fam, f.get("Evento") or "", sel, linea, round(O, 4), roi,
+                     round((1 + roi) / O, 4), alt, fuente, est, int(estrella), ahora))
+    if not regs:
+        return "No encontré jugadas cerradas (GANADA/PERDIDA/PUSH) en el archivo."
+    with DB_LOCK:
+        conn = _db()
+        try:
+            conn.execute("DELETE FROM historial")
+            conn.executemany(
+                "INSERT INTO historial (fila, deporte, fam, evento, seleccion, linea, cuota, roi, p_ref, alt_delta, "
+                "fuente, resultado, estrella, importado_utc) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", regs)
+            conn.commit()
+        finally:
+            conn.close()
+    CAL_CACHE["ts"] = -1e9
+    h = resumen_historial()
+    return (f"📦 <b>Experiencia previa cargada</b>: {h['n']} jugadas ({h['g']}-{h['p']}-{h['pu']}).\n"
+            f"• ⭐ según V3.8: {h['sg']}-{h['sp']} · {h['sroi']:+.1%} por jugada\n"
+            f"• Cuenta con medio peso para calibración, pisos y patrones. No toca el bankroll ni el freno.")
+
+
+def resumen_historial() -> dict:
+    try:
+        rows = v36_rows("SELECT cuota, resultado, estrella FROM historial")
+    except Exception:
+        rows = []
+    def k(r):
+        O = float(r["cuota"])
+        return (O - 1) if r["resultado"] == "GANADA" else (-1.0 if r["resultado"] == "PERDIDA" else 0.0)
+    est = [r for r in rows if r["estrella"]]
+    return {"n": len(rows), "g": sum(r["resultado"] == "GANADA" for r in rows),
+            "p": sum(r["resultado"] == "PERDIDA" for r in rows), "pu": sum(r["resultado"] == "PUSH" for r in rows),
+            "sg": sum(r["resultado"] == "GANADA" for r in est), "sp": sum(r["resultado"] == "PERDIDA" for r in est),
+            "sroi": (sum(k(r) for r in est) / len(est)) if est else 0.0}
+
+
+def descargar_archivo_telegram(file_id: str) -> bytes:
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getFile?file_id={urllib.parse.quote(file_id)}"
+    with urllib.request.urlopen(url, timeout=30) as r:
+        ruta = json.loads(r.read().decode("utf-8"))["result"]["file_path"]
+    with urllib.request.urlopen(f"https://api.telegram.org/file/bot{TELEGRAM_BOT_TOKEN}/{ruta}", timeout=60) as r:
+        return r.read()
+
+
+def medir_regla_spread20() -> list[str]:
+    """Cómo rinden en vivo las jugadas que la regla fija mandó a 🔍 (a 1 unidad cada una)."""
+    salida = []
+    try:
+        vivas = v36_rows("SELECT cuota_entrada, resultado FROM signals WHERE regla = 'spread20' AND resultado IN ('GANADA','PERDIDA','PUSH')")
+        abiertas = v36_rows("SELECT COUNT(*) AS c FROM signals WHERE regla = 'spread20' AND resultado IS NULL")[0]["c"]
+        hist = v36_rows("SELECT cuota, resultado, linea, fam, fuente FROM historial WHERE fam = 'spreads'")
+    except Exception:
+        return salida
+    def k(O, res):
+        return (O - 1) if res == "GANADA" else (-1.0 if res == "PERDIDA" else 0.0)
+    if vivas:
+        u = sum(k(float(r["cuota_entrada"]), r["resultado"]) for r in vivas)
+        g = sum(r["resultado"] == "GANADA" for r in vivas)
+        p = sum(r["resultado"] == "PERDIDA" for r in vivas)
+        txt = f"En vivo: {g}-{p} ({len(vivas)} cerradas, {abiertas} abiertas) · {u / len(vivas):+.1%} por jugada"
+        if len(vivas) >= 15 and u / len(vivas) >= 0.03:
+            txt += " — la regla está apartando cosecha: conviene revisarla."
+        elif u < 0:
+            txt += " — la regla está protegiendo el bankroll."
+        salida.append(txt)
+    else:
+        salida.append(f"En vivo: todavía sin jugadas cerradas ({abiertas} abiertas).")
+    hs = [r for r in hist if es_spread_grande("spreads", r["linea"], r["fuente"])]
+    if hs:
+        g = sum(r["resultado"] == "GANADA" for r in hs)
+        p = sum(r["resultado"] == "PERDIDA" for r in hs)
+        salida.append(f"Experiencia previa: {g}-{p} en {len(hs)} jugadas de este tipo.")
+    return salida
+
+
 # ---------------- Comandos y tareas de fondo ----------------
 
 def manejar_comando(texto: str):
@@ -2902,9 +3189,13 @@ def manejar_comando(texto: str):
         dia = datetime.now(ET_TZ).strftime("%Y%m%d")
         if not send_document(f"real_harvest_{dia}.csv", exportar_csv(), "Real Harvest · listo para Google Sheets"):
             send_telegram("No pude enviar el archivo CSV en este momento.")
+    elif cmd == "/importar":
+        send_telegram("📦 Para cargar tu experiencia previa, envíame el archivo <b>jugadas_rh.csv</b> como documento "
+                      "y escribe <b>/importar</b> en el comentario del archivo.")
     elif cmd in ("/ayuda", "/start"):
         send_telegram("🌾 <b>Comandos</b>\n/voz — la voz del radar\n/reporte — voz + números\n/export — CSV para Google Sheets\n"
-                      "/aprobar — aplicar propuestas o levantar el freno\n/rechazar — descartar propuestas")
+                      "/aprobar — aplicar propuestas o levantar el freno\n/rechazar — descartar propuestas\n"
+                      "/importar — (con el archivo CSV adjunto) cargar tu experiencia previa")
 
 
 def tareas_fondo():
@@ -3071,16 +3362,18 @@ def scanner_loop():
     try:
         v36_migrate()
         v37_migrate()
+        v38_migrate()
         registrar_arranque()
     except Exception as e:
         print(f"[V3.6] migración: {type(e).__name__}: {e}")
     rehydrate_memory_from_db()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.7.2 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V3.8 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"Bankroll: <b>${BANKROLL_USD:,.0f}</b> · Micro {TIER_STAKE_PCT['micro']:.1%} · Base {TIER_STAKE_PCT['base']:.1%} · Alto/Élite {TIER_STAKE_PCT['alto']:.1%} · tope {MAX_EVENT_PCT:.0%} por partido\n"
         f"⭐ Cosecha: 2.5%–4.9% (o 5%+ con Pinnacle exacta), sin Alt-Lines · Kelly calibrado · freno {FRENO_DD:.0%}\n"
-        f"Cierre {CIERRE_HOUR_ET}:00 AM · Voz y reporte {REPORT_HOUR_ET}:00 AM ET · /voz /reporte /export /aprobar\n"
+        f"Cierre {CIERRE_HOUR_ET}:00 AM · Voz y reporte {REPORT_HOUR_ET}:00 AM ET · /voz /reporte /export /aprobar /importar\n"
+        f"Biblioteca: {PINECONE_NAMESPACE} · lectura inteligente {RAG_MIN}-{RAG_MAX} · regla spreads +{SPREAD_GRANDE:g} sin Pinnacle → 🔍\n"
         f"Una jugada por partido y mercado: <b>{'ON' if ONE_PICK_PER_MARKET else 'OFF'}</b> (excepción desde <b>{SAME_MARKET_OVERRIDE_ROI:.0%}</b> ROI)\n"
         f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro 92 Libros: <b>OBLIGATORIO</b>\n"
         f"CLV + Kelly Dinámico: <b>{'ON' if CLV_ENABLED else 'OFF'}</b> | Persistencia: <b>{esc(DATA_DIR)}</b>\n"
