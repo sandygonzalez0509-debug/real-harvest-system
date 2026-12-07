@@ -1,5 +1,8 @@
 """
-Real Harvest Radar V3.8.2 ÉLITE (6 dic 2026) — citas de cierre (CLV real, ideas de Sandy): cada señal y cada sombra
+Real Harvest Radar V3.9 ÉLITE (6 dic 2026) — Doble Llave (ideas de Sandy): Capa A contexto automático (ESPN),
+Capa B auditor V10.12 con búsqueda web que actualiza la alerta, Capa C 🌠🌠, Capa D medición por etiqueta;
+alternativas NCAAB ≤ 1.5 pts suben a 🌠 con tope Micro hasta confirmarse en vivo.
+V3.8.2 ÉLITE (6 dic 2026) — citas de cierre (CLV real, ideas de Sandy): cada señal y cada sombra
 exacta se mide contra Pinnacle/consenso afilado sin margen 10 y 3 min antes del partido, en una sola llamada por deporte,
 con las citas guardadas en SQLite; los movimientos de línea se convierten a CLV %; la voz avisa pausas y reactivaciones.
 V3.8.1 ÉLITE — formato en dos bloques (idea de Sandy): arriba lo que se ejecuta,
@@ -34,6 +37,7 @@ import signal
 import sqlite3
 import threading
 import statistics
+import difflib
 import urllib.request
 import urllib.parse
 import urllib.error
@@ -355,7 +359,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V3.8.2-ELITE",
+    "version": "V3.9-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -1529,6 +1533,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             if ref is None:
                 continue
             p_est, source, n_refs, k_factor, alt_delta = ref
+            velocidad = registrar_movimiento(ev["id"], mkey, o["name"], o.get("point"), p_est)
 
             q_push = estimate_push_prob(mkey, o.get("point"))
             if q_push is None:
@@ -1708,8 +1713,16 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             etiqueta, motivo_etq = decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport, roi_cal, o.get("point"))
             regla = "spread20" if motivo_etq == MOTIVO_SPREAD20 else None
             used_tier = (ev_rec_existing or {}).get("tier_pct_sum", 0.0) if ev_rec_existing else 0.0
-            stake_usd, stake_tier_pct = stake_usd_calibrado(tier_code, used_tier, kelly_cal if KELLY_CALIBRADO else effective_stake_f,
+            tier_monto = tier_code
+            alt_tope = False
+            if etiqueta == ETQ_COSECHA and alt_delta > 0 and not alt_confirmada(fam)[0]:
+                tier_monto, alt_tope = "micro", True
+                notas.append(f"📐 V3.9: alternativa en 🌠 con tope Micro hasta que la Capa D la confirme en vivo "
+                             f"({alt_confirmada(fam)[1]}/{ALT_CONFIRMA_N}).")
+            stake_usd, stake_tier_pct = stake_usd_calibrado(tier_monto, used_tier, kelly_cal if KELLY_CALIBRADO else effective_stake_f,
                                                             cosecha=(etiqueta == ETQ_COSECHA))
+            capa_a = contexto_capa_a(sport, ev, fam, o["name"], o.get("point"), velocidad)
+            usar_b = (not es_actualizacion) and capa_b_cupo(etiqueta == ETQ_COSECHA)
             rh_id = (SIG_RHID.get(sig) if es_actualizacion else None) or next_rh_id(now_utc)
             dt_miami = commence.astimezone(ET_TZ)
             hora_miami = dt_miami.strftime("%d/%m %I:%M %p ET")
@@ -1734,7 +1747,11 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             )
             tecnico += [f"• {n}" for n in notas]
             tecnico.append(f"• {nota_biblioteca}")
+            if texto_capa_a(capa_a):
+                tecnico.append(f"• {esc(texto_capa_a(capa_a))}")
             tecnico.append(f"• ID: {esc(rh_id)}")
+            if usar_b:
+                tecnico.append("🔑 Llave 2: analizando…")
 
             msg = (
                 f"🕒 Horario Miami: <b>{hora_miami}</b>\n"
@@ -1748,7 +1765,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 + "\n".join(tecnico)
             )
 
-            if send_telegram(msg):
+            message_id = send_telegram_id(msg)
+            if message_id:
                 SENT_CACHE[sig] = {"odds": O, "roi": roi, "sent_ts": time.time(), "commence": commence}
                 ev_rec = EVENT_ALERTS.setdefault(ev["id"], {"picks": [], "stake_sum": 0.0, "commence": commence})
                 remember_market_pick(ev["id"], commence, mkey, o["name"], key_out[1], roi)
@@ -1795,6 +1813,18 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                     except Exception as e:
                         print(f"[V3.6] registro: {type(e).__name__}: {e}")
                     agendar_cita("s", sig, sport, ev["id"], ev["commence_time"], mkey, fam, o["name"], o.get("point"), O)
+                    guardar_etiquetas(sig, "A", capa_a)
+                    if alt_tope:
+                        try:
+                            v36_exec("UPDATE signals SET alt_tope_micro = 1 WHERE sig_id = ?", (sig,))
+                        except Exception:
+                            pass
+                if usar_b:
+                    encolar_capa_b({"sig": sig, "rh_id": rh_id, "message_id": message_id, "msg": msg,
+                                    "validada": etiqueta == ETQ_COSECHA, "ritmo": capa_a.get("ritmo"),
+                                    "juego": juego_str, "deporte": sport, "hora": hora_miami,
+                                    "mercado": mkey.upper(), "seleccion": f"{o['name']}{linea_str}", "cuota": cuota_am,
+                                    "roi": f"{roi:+.1%}", "capa_a": texto_capa_a(capa_a) or "sin datos"})
 
                 cycle_hits.append({
                     "juego": juego_str,
@@ -2125,7 +2155,7 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
     cos = lambda rows: [r for r in rows if r["etiqueta"] == ETQ_COSECHA]
     cal = lambda rows: [r for r in rows if r["etiqueta"] == ETQ_CALIB]
 
-    L = [f"🌅 <b>{titulo} · Real Harvest V3.8.2 ÉLITE</b>",
+    L = [f"🌅 <b>{titulo} · Real Harvest V3.9 ÉLITE</b>",
          f"{now.astimezone(ET_TZ).strftime('%d/%m/%Y %I:%M %p')} ET · Bankroll ${BANKROLL_USD:,.0f} · 1 u = ${BANKROLL_USD * 0.01:,.2f}", ""]
     L.append("<b>Últimas 24 horas</b>")
     L.append(f"• Enviadas: {len(dia)} (🌠 {len(cos(dia))} · 🔍 {len(cal(dia))})")
@@ -2192,7 +2222,7 @@ def enviar_largo(texto: str):
 
 EXPORT_COLS = ["Fecha_Miami", "ID", "Liga", "Partido", "Mercado", "Seleccion", "Cuota_HRB",
                "Etiqueta", "ROI_Estimado", "CLV", "Inversion_USD", "Resultado", "Neto_USD",
-               "Linea_Cierre", "Cuota_Cierre_HRB", "Fuente_Cierre"]
+               "Linea_Cierre", "Cuota_Cierre_HRB", "Fuente_Cierre", "Doble_Llave", "Llave2", "Etiquetas"]
 
 
 def dec_a_am(dec: float) -> str:
@@ -2229,6 +2259,9 @@ def exportar_csv() -> bytes:
             (f"{float(r['linea_cierre']):g}" if "linea_cierre" in keys and r["linea_cierre"] is not None else ""),
             (dec_a_am(float(r["cuota_cierre"])) if r["cuota_cierre"] else ""),
             (r["fuente_cierre"] or "") if "fuente_cierre" in keys else "",
+            ("sí" if "doble_llave" in keys and r["doble_llave"] == 1 else ""),
+            (r["llave2"] or "") if "llave2" in keys else "",
+            etiquetas_texto(r["sig_id"]),
         ])
     return buf.getvalue().encode("utf-8")
 
@@ -2505,7 +2538,8 @@ def revisar_freno():
 def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", roi_cal=None, linea=None):
     if is_period_market(mkey) or fam not in ("spreads", "totals", "h2h"):
         return ETQ_CALIB, "mercado de periodo"
-    if alt_delta > 0:
+    if alt_delta > 0 and not (ALT_COSECHA_ON and sport == "basketball_ncaab" and fam in ("totals", "spreads")
+                              and alt_delta <= ALT_MAX_COSECHA):
         return ETQ_CALIB, "línea alternativa (proyectada)"
     if es_spread_grande(fam, linea, source):
         return ETQ_CALIB, MOTIVO_SPREAD20
@@ -2522,6 +2556,8 @@ def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", 
         return ETQ_CALIB, f"la calibración baja la ventaja a {roi_cal:+.1%}"
     if categoria_estado(categoria) == "calibracion":
         return ETQ_CALIB, f"categoría {categoria} en monitoreo"
+    if alt_delta > 0:
+        return ETQ_COSECHA, MOTIVO_ALT39
     return ETQ_COSECHA, "cumple todas las condiciones"
 
 
@@ -2799,6 +2835,9 @@ def construir_voz() -> str:
         L += ["", "🚦 <b>Filtro por categoría (últimas 24 h)</b>"] + [f"• {x}" for x in filtro_txt]
     if cierre_txt:
         L += ["", "🎯 <b>Contra el cierre (CLV real vs Pinnacle sin margen)</b>"] + [f"• {x}" for x in cierre_txt]
+    capa_d_txt = lineas_capa_d()
+    if capa_d_txt:
+        L += ["", "🔑 <b>Doble Llave y variables (Capa D)</b>"] + [f"• {x}" for x in capa_d_txt]
     if ajusta:
         L += ["", "🔧 <b>Lo que el radar está ajustando</b>"] + [f"• {x}" for x in ajusta]
     if tiempo:
@@ -3472,6 +3511,533 @@ def lineas_filtro_categorias() -> list:
     return L
 
 
+# =====================================================================
+# V3.9 ÉLITE — DOBLE LLAVE (ideas de Sandy)
+#   Capa A: contexto estructural automático (ESPN, $0): ritmo, descanso, gira, altitud, TV nacional,
+#           duelo de conferencia y velocidad de línea.
+#   Capa B: auditor proactivo con búsqueda web (Protocolo V10.12 + variables sumadas), en segundo plano:
+#           la alerta sale al instante y se actualiza con el veredicto.
+#   Capa C: 🌠 → 🌠🌠 DOBLE LLAVE cuando precio y realidad coinciden.
+#   Capa D: cada etiqueta se guarda y se mide con resultado y CLV en la voz de las 9 AM.
+#   Alternativas NCAAB (Δ ≤ 1.5) suben a 🌠 con tope Micro hasta que la Capa D las confirme en vivo.
+# =====================================================================
+import queue as _queue
+
+ALT_COSECHA_ON = os.getenv("ALT_COSECHA", "true").lower() == "true"
+ALT_MAX_COSECHA = float(os.getenv("ALT_MAX_COSECHA", "1.5"))
+ALT_CONFIRMA_N = int(os.getenv("ALT_CONFIRMA_N", "50"))
+MOTIVO_ALT39 = "alternativa NCAAB ≤ 1.5 pts (V3.9, tope Micro hasta confirmar)"
+
+CAPA_A_ON = os.getenv("CAPA_A", "true").lower() == "true"
+CAPA_A_INICIO = os.getenv("CAPA_A_INICIO", "2026-11-02")
+CAPA_B_ON = os.getenv("CAPA_B", "true").lower() == "true"
+CAPA_B_MODEL = os.getenv("CAPA_B_MODEL", "gpt-4o-mini")
+CAPA_B_MAX_DIA = int(os.getenv("CAPA_B_MAX_DIA", "30"))
+CAPA_B_RESERVA_VALIDADAS = int(os.getenv("CAPA_B_RESERVA", "10"))
+CAPA_B_MONITOREO = os.getenv("CAPA_B_MONITOREO", "true").lower() == "true"
+VOZ_ETQ_MIN = int(os.getenv("VOZ_ETIQUETA_MIN", "5"))
+ETQ_DOBLE = "🌠🌠 DOBLE LLAVE"
+
+TV_NACIONAL = {"ESPN", "ESPN2", "ESPNU", "ESPNEWS", "ABC", "CBS", "CBSSN", "CBS SPORTS NETWORK", "FOX", "FS1", "FS2",
+               "TNT", "TBS", "TRUTV", "NBC", "USA NET", "USA", "PEACOCK", "BTN", "SECN", "SEC NETWORK", "ACCN", "ACC NETWORK"}
+ALTITUD = {"air force falcons", "wyoming cowboys", "colorado buffaloes", "colorado state rams", "denver pioneers",
+           "northern colorado bears", "new mexico lobos", "utah utes", "byu cougars", "utah state aggies",
+           "weber state wildcats", "utah valley wolverines", "montana state bobcats", "northern arizona lumberjacks",
+           "idaho state bengals", "nevada wolf pack"}
+
+V39_STATE = {"espn_ultimo": 0.0, "espn_backfill": False, "alt_cache": {}, "b_dia": None, "b_usadas": 0}
+LAST_P = {}
+CAPA_B_COLA = _queue.Queue()
+
+VARIABLES_B = [
+    ("lesiones", "bajas confirmadas, jugadores en duda, regresos recientes"),
+    ("rotaciones", "cambios de rotación, restricción de minutos, impacto de la banca"),
+    ("incentivos", "metas estadísticas o bonos (solo profesionales; en NCAAB normalmente no aplica)"),
+    ("presion_reputacional", "presión mediática o institucional tras resultados adversos"),
+    ("rivalidad", "revancha directa o clásico que eleve la intensidad"),
+    ("patron_coach", "cómo maneja el coach este tramo del calendario año tras año"),
+    ("memoria_jugador", "cómo responden las figuras ante este rival, escenario o semana"),
+    ("espectaculo_taquilla", "horario estelar, TV nacional, estadio lleno, marcas o patrocinios"),
+    ("altitud_cancha", "altura o cancha de visitante difícil"),
+    ("viaje_zona_horaria", "distancia recorrida y cambio de zona horaria"),
+    ("partido_trampa", "partido antes o después de un rival grande"),
+    ("continuidad_plantel", "porcentaje de minutos que regresan, llegadas por transferencia"),
+    ("coach_nuevo", "coach nuevo o interino que rompe patrones previos"),
+    ("torneo_neutral", "torneo de cancha neutral con partidos seguidos"),
+    ("arbitros", "tendencia de faltas del cuerpo arbitral asignado"),
+    ("dependencia_triple", "equipos que dependen del tiro de 3 (más varianza)"),
+    ("examenes", "período de exámenes finales u otra distracción académica"),
+    ("movimiento_linea", "movimiento de la línea desde la apertura y dinero afilado"),
+    ("otra", "cualquier otra anomalía real que detectes"),
+]
+
+
+def v39_migrate():
+    v36_exec("""CREATE TABLE IF NOT EXISTS espn_juegos (
+        game_id TEXT PRIMARY KEY, fecha TEXT, inicio_utc TEXT, home TEXT, away TEXT, hs REAL, as_ REAL,
+        completado INTEGER, neutral INTEGER, conferencia INTEGER, tv TEXT)""")
+    v36_exec("CREATE INDEX IF NOT EXISTS idx_espn_fecha ON espn_juegos(fecha)")
+    v36_exec("""CREATE TABLE IF NOT EXISTS senal_etiquetas (
+        sig TEXT, capa TEXT, variable TEXT, valor TEXT, confianza TEXT, fuente TEXT, dato TEXT, ts TEXT,
+        PRIMARY KEY (sig, capa, variable))""")
+    v36_exec("""CREATE TABLE IF NOT EXISTS llave2 (
+        sig TEXT PRIMARY KEY, rh_id TEXT, veredicto TEXT, confianza TEXT, submercado TEXT, resumen TEXT,
+        busqueda TEXT, crudo TEXT, ts TEXT)""")
+    cols = _columnas("signals")
+    for c, t in (("doble_llave", "INTEGER"), ("llave2", "TEXT"), ("alt_tope_micro", "INTEGER")):
+        if c not in cols:
+            v36_exec(f"ALTER TABLE signals ADD COLUMN {c} {t}")
+
+
+# ---------------- Capa A: ESPN (gratis) ----------------
+
+def _norm_eq(s: str) -> str:
+    s = (s or "").lower().replace(" st ", " state ").replace(".", "").replace("'", "").strip()
+    return s[:-3] + " state" if s.endswith(" st") else s
+
+
+def _espn_dia(d) -> int:
+    url = ("https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard"
+           f"?dates={d:%Y%m%d}&groups=50&limit=500")
+    try:
+        with urllib.request.urlopen(url, timeout=20) as r:
+            eventos = json.loads(r.read().decode("utf-8")).get("events", [])
+    except Exception as e:
+        print(f"[CAPA A] ESPN {d:%d/%m}: {type(e).__name__}")
+        return 0
+    n = 0
+    for j in eventos:
+        try:
+            comp = j["competitions"][0]
+            eq = {c["homeAway"]: c for c in comp["competitors"]}
+            if "home" not in eq or "away" not in eq:
+                continue
+            tv = set()
+            for b in comp.get("broadcasts", []) or []:
+                for nm in b.get("names", []) or []:
+                    tv.add(str(nm).upper())
+            for g in comp.get("geoBroadcasts", []) or []:
+                nm = ((g.get("media") or {}).get("shortName") or "")
+                if nm:
+                    tv.add(nm.upper())
+            v36_exec("""INSERT OR REPLACE INTO espn_juegos (game_id, fecha, inicio_utc, home, away, hs, as_, completado,
+                        neutral, conferencia, tv) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                     (str(j.get("id")), d.strftime("%Y-%m-%d"), j.get("date"), _norm_eq(eq["home"]["team"]["displayName"]),
+                      _norm_eq(eq["away"]["team"]["displayName"]), float(eq["home"].get("score") or 0),
+                      float(eq["away"].get("score") or 0),
+                      1 if comp.get("status", {}).get("type", {}).get("completed") else 0,
+                      1 if comp.get("neutralSite") else 0, 1 if comp.get("conferenceCompetition") else 0,
+                      ",".join(sorted(tv))))
+            n += 1
+        except Exception:
+            continue
+    return n
+
+
+def refrescar_espn(force: bool = False):
+    if not CAPA_A_ON:
+        return
+    if not force and time.monotonic() - V39_STATE["espn_ultimo"] < 3 * 3600:
+        return
+    V39_STATE["espn_ultimo"] = time.monotonic()
+    hoy = datetime.now(ET_TZ).date()
+    if not V39_STATE["espn_backfill"]:
+        try:
+            ya = {r["fecha"] for r in v36_rows("SELECT DISTINCT fecha FROM espn_juegos")}
+        except Exception:
+            ya = set()
+        d = datetime.strptime(CAPA_A_INICIO, "%Y-%m-%d").date()
+        while d < hoy - timedelta(days=1):
+            if d.strftime("%Y-%m-%d") not in ya:
+                _espn_dia(d)
+            d += timedelta(days=1)
+        V39_STATE["espn_backfill"] = True
+    for k in (-1, 0, 1, 2):
+        _espn_dia(hoy + timedelta(days=k))
+
+
+_MAPA_EQ = {}
+
+
+def _equipo_espn(nombre: str):
+    if nombre in _MAPA_EQ:
+        return _MAPA_EQ[nombre]
+    try:
+        todos = {r["home"] for r in v36_rows("SELECT DISTINCT home FROM espn_juegos")} | \
+                {r["away"] for r in v36_rows("SELECT DISTINCT away FROM espn_juegos")}
+    except Exception:
+        todos = set()
+    n = _norm_eq(nombre)
+    mejor, ratio = None, 0.0
+    for e in todos:
+        rr = difflib.SequenceMatcher(None, n, e).ratio()
+        if rr > ratio:
+            mejor, ratio = e, rr
+    _MAPA_EQ[nombre] = mejor if ratio >= 0.7 else None
+    return _MAPA_EQ[nombre]
+
+
+def _historial(eq: str, antes: str):
+    return v36_rows("SELECT * FROM espn_juegos WHERE completado = 1 AND fecha < ? AND (home = ? OR away = ?)", (antes, eq, eq))
+
+
+def registrar_movimiento(ev_id: str, mkey: str, name: str, point, p_est: float) -> str:
+    clave = (ev_id, mkey, name)
+    previo = LAST_P.get(clave)
+    LAST_P[clave] = (point, p_est, time.time())
+    if previo is None:
+        return "primera foto"
+    if previo[0] != point:
+        return "línea cambió"
+    dp = p_est - previo[1]
+    return "mercado a favor" if dp >= 0.005 else ("mercado en contra" if dp <= -0.005 else "estable")
+
+
+def contexto_capa_a(sport: str, ev: dict, fam: str, sel: str, point, velocidad: str) -> dict:
+    tags = {"velocidad_linea": velocidad}
+    if not CAPA_A_ON or sport != "basketball_ncaab":
+        return tags
+    try:
+        com = parse_iso(ev.get("commence_time", ""))
+        fecha = com.astimezone(ET_TZ).strftime("%Y-%m-%d") if com else datetime.now(ET_TZ).strftime("%Y-%m-%d")
+        H, A = _equipo_espn(ev["home_team"]), _equipo_espn(ev["away_team"])
+        if not H or not A:
+            tags["ritmo"] = "sin datos"
+            return tags
+        hh, ha = _historial(H, fecha), _historial(A, fecha)
+
+        def prom(h, eq):
+            if len(h) < 3:
+                return None
+            pf = [r["hs"] if r["home"] == eq else r["as_"] for r in h]
+            pc = [r["as_"] if r["home"] == eq else r["hs"] for r in h]
+            return statistics.mean(pf), statistics.mean(pc)
+
+        ph, pa = prom(hh, H), prom(ha, A)
+        if ph and pa:
+            total_p = (ph[0] + pa[1]) / 2 + (pa[0] + ph[1]) / 2
+            margen_local = ((ph[0] - ph[1]) - (pa[0] - pa[1])) / 2 + 3.0
+            if fam == "totals" and point is not None:
+                a_favor = (total_p > point) if sel == "Over" else (total_p < point)
+            else:
+                m_sel = margen_local if sel == ev["home_team"] else -margen_local
+                a_favor = (m_sel + point > 0) if (fam == "spreads" and point is not None) else (m_sel > 0)
+            tags["ritmo"] = "coincide" if a_favor else "contradice"
+            tags["_proy"] = f"total proyectado {total_p:.1f} · margen local {margen_local:+.1f}"
+        else:
+            tags["ritmo"] = "sin datos"
+
+        def descanso(h):
+            if not h:
+                return None, 0, False
+            ult = max(h, key=lambda r: r["fecha"])
+            dias = (datetime.strptime(fecha, "%Y-%m-%d") - datetime.strptime(ult["fecha"], "%Y-%m-%d")).days
+            en5 = sum(1 for r in h if (datetime.strptime(fecha, "%Y-%m-%d") - datetime.strptime(r["fecha"], "%Y-%m-%d")).days <= 5)
+            return dias, en5, (ult["away"] != "" and not ult["neutral"])
+
+        dh, ch, _ = descanso(hh)
+        da, ca, _ = descanso(ha)
+        if hh:
+            pass
+        if dh is None or da is None:
+            tags["descanso"] = "sin datos"
+        elif fam == "totals":
+            tags["descanso"] = "hay cansancio" if min(dh, da) <= 1 or max(ch, ca) >= 3 else "ambos descansados"
+        else:
+            d_sel, d_riv = (dh, da) if sel == ev["home_team"] else (da, dh)
+            tags["descanso"] = "más descanso" if d_sel - d_riv >= 1 else ("menos descanso" if d_riv - d_sel >= 1 else "igual")
+        if ha:
+            ult_a = max(ha, key=lambda r: r["fecha"])
+            tags["gira"] = "visitante en gira" if (ult_a["away"] == A and not ult_a["neutral"]) else "sin gira"
+        tags["altitud"] = "visitante en altura" if (H in ALTITUD and A not in ALTITUD) else "sin altura"
+        hoy = v36_rows("SELECT * FROM espn_juegos WHERE fecha = ? AND ((home = ? AND away = ?) OR (home = ? AND away = ?))",
+                       (fecha, H, A, A, H))
+        if hoy:
+            g = hoy[0]
+            canales = set((g["tv"] or "").split(",")) - {""}
+            tags["tv_nacional"] = "TV nacional" if canales & TV_NACIONAL else "sin TV nacional"
+            tags["conferencia"] = "duelo de conferencia" if g["conferencia"] else "no conferencia"
+            if g["neutral"]:
+                tags["cancha"] = "neutral"
+    except Exception as e:
+        print(f"[CAPA A] {type(e).__name__}: {e}")
+    return tags
+
+
+def guardar_etiquetas(sig: str, capa: str, tags: dict, detalle: dict | None = None):
+    ahora = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for var, val in tags.items():
+        if var.startswith("_"):
+            continue
+        d = (detalle or {}).get(var, {})
+        try:
+            v36_exec("""INSERT OR REPLACE INTO senal_etiquetas (sig, capa, variable, valor, confianza, fuente, dato, ts)
+                        VALUES (?,?,?,?,?,?,?,?)""",
+                     (sig, capa, var, str(val), d.get("confianza"), d.get("fuente"), d.get("dato"), ahora))
+        except Exception as e:
+            print(f"[CAPA D] {type(e).__name__}: {e}")
+
+
+def texto_capa_a(tags: dict) -> str:
+    partes = [f"{k.replace('_', ' ')}: {v}" for k, v in tags.items() if not k.startswith("_")]
+    extra = f" · {tags['_proy']}" if tags.get("_proy") else ""
+    return "🧭 Capa A: " + " · ".join(partes) + extra if partes else ""
+
+
+# ---------------- Alternativas NCAAB: tope Micro hasta confirmar ----------------
+
+def alt_confirmada(fam: str) -> tuple[bool, int]:
+    c = V39_STATE["alt_cache"].get(fam)
+    if c and time.monotonic() - c[2] < 600:
+        return c[0], c[1]
+    ok, n = False, 0
+    try:
+        filas = v36_rows("""SELECT COALESCE(clv_pct, clv_novig_pct) AS clv, neto_u FROM signals
+                            WHERE etiqueta = ? AND market_fam = ? AND alt_delta > 0 AND resultado IS NOT NULL""",
+                         (ETQ_COSECHA, fam))
+        n = len(filas)
+        clvs = [float(r["clv"]) for r in filas if r["clv"] is not None]
+        neto = sum(float(r["neto_u"] or 0) for r in filas)
+        ok = n >= ALT_CONFIRMA_N and clvs and statistics.mean(clvs) > 0 and neto > 0
+    except Exception:
+        pass
+    V39_STATE["alt_cache"][fam] = (ok, n, time.monotonic())
+    return ok, n
+
+
+# ---------------- Telegram con id (para actualizar la alerta) ----------------
+
+def send_telegram_id(message: str):
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        return None
+    data = urllib.parse.urlencode({"chat_id": TELEGRAM_CHAT_ID, "text": message[:4000], "parse_mode": "HTML",
+                                   "disable_web_page_preview": "true"}).encode("utf-8")
+    for intento in range(3):
+        try:
+            req = urllib.request.Request(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage", data=data, method="POST")
+            with urllib.request.urlopen(req, timeout=15) as r:
+                resp = json.loads(r.read().decode("utf-8"))
+            if resp.get("ok"):
+                time.sleep(0.35)
+                return resp["result"]["message_id"]
+            return None
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                time.sleep(5)
+                continue
+            print(f"[TELEGRAM] {e.code}")
+            return None
+        except Exception:
+            time.sleep(2)
+    return None
+
+
+def edit_telegram(message_id, message: str) -> bool:
+    if not message_id or not TELEGRAM_BOT_TOKEN:
+        return False
+    data = urllib.parse.urlencode({"chat_id": TELEGRAM_CHAT_ID, "message_id": message_id, "text": message[:4000],
+                                   "parse_mode": "HTML", "disable_web_page_preview": "true"}).encode("utf-8")
+    try:
+        req = urllib.request.Request(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/editMessageText", data=data, method="POST")
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return bool(json.loads(r.read().decode("utf-8")).get("ok"))
+    except Exception as e:
+        print(f"[TELEGRAM] edición: {type(e).__name__}")
+        return False
+
+
+# ---------------- Capa B: auditor proactivo con búsqueda web ----------------
+
+def capa_b_cupo(es_validada: bool) -> bool:
+    if not CAPA_B_ON or oai_client is None:
+        return False
+    hoy = datetime.now(ET_TZ).strftime("%Y-%m-%d")
+    if V39_STATE["b_dia"] != hoy:
+        V39_STATE["b_dia"], V39_STATE["b_usadas"] = hoy, 0
+    limite = CAPA_B_MAX_DIA if es_validada else CAPA_B_MAX_DIA - CAPA_B_RESERVA_VALIDADAS
+    if not es_validada and not CAPA_B_MONITOREO:
+        return False
+    if V39_STATE["b_usadas"] >= limite:
+        return False
+    V39_STATE["b_usadas"] += 1
+    return True
+
+
+def _prompt_capa_b(job: dict) -> str:
+    variables = "\n".join(f"- {k}: {d}" for k, d in VARIABLES_B)
+    return (
+        "Eres la Segunda Llave del ecosistema Real Harvest (Protocolo Maestro V10.12/V10.13). La Primera Llave ya encontró "
+        "valor de precio: Hard Rock Bet paga más de lo que vale la apuesta según Pinnacle y el consenso afilado sin margen. "
+        "Tu trabajo NO es buscar otros partidos: busca en la web información REAL y RECIENTE de este partido y di si el contexto "
+        "CONFIRMA, es NEUTRAL o CONTRADICE la señal.\n\n"
+        f"PARTIDO: {job['juego']} ({job['deporte']}) · inicio {job['hora']}\n"
+        f"SEÑAL: {job['mercado']} → {job['seleccion']} @ {job['cuota']} (ROI estimado {job['roi']})\n"
+        f"CAPA A (datos automáticos): {job['capa_a']}\n\n"
+        f"VARIABLES A RASTREAR (todas, sin excepción):\n{variables}\n\n"
+        "REGLAS: usa solo datos con fuente; si no hay respaldo en la web, valor 'sin confirmar' y fuente 'sin confirmar'. "
+        "Descarta rachas sin causa. No inventes probabilidades. Proyecta alineaciones si aún no son oficiales y dilo.\n\n"
+        "RESPONDE SOLO con un JSON válido, sin texto antes ni después, con esta forma exacta:\n"
+        '{"veredicto":"CONFIRMA|NEUTRAL|CONTRADICE","confianza":"alta|media|baja",'
+        '"resumen":"2 o 3 frases en español sencillo","submercado":"tramo o mercado a vigilar, o vacío",'
+        '"variables":{"<nombre>":{"valor":"a favor|en contra|neutral|sin confirmar","confianza":"alta|media|baja",'
+        '"fuente":"enlace o sin confirmar","dato":"el dato concreto en una frase"}}}\n'
+        "Incluye en 'variables' TODAS las de la lista, con esos nombres exactos."
+    )
+
+
+def _llamar_auditor(prompt: str):
+    for herramienta in ("web_search", "web_search_preview", None):
+        try:
+            kwargs = {"model": CAPA_B_MODEL, "input": prompt, "max_output_tokens": 2500}
+            if herramienta:
+                kwargs["tools"] = [{"type": herramienta}]
+            r = oai_client.responses.create(**kwargs)
+            return (getattr(r, "output_text", "") or ""), (herramienta or "sin búsqueda web")
+        except Exception as e:
+            print(f"[CAPA B] {herramienta}: {type(e).__name__}: {str(e)[:160]}")
+    return "", "falló"
+
+
+def _parse_json(texto: str):
+    try:
+        a, b = texto.find("{"), texto.rfind("}")
+        return json.loads(texto[a:b + 1]) if a >= 0 and b > a else None
+    except Exception:
+        return None
+
+
+def encolar_capa_b(job: dict):
+    CAPA_B_COLA.put(job)
+
+
+def procesar_job_b(job: dict):
+    texto, busqueda = _llamar_auditor(_prompt_capa_b(job))
+    datos = _parse_json(texto) or {}
+    ver = str(datos.get("veredicto", "NEUTRAL")).upper()
+    if ver not in ("CONFIRMA", "NEUTRAL", "CONTRADICE"):
+        ver = "NEUTRAL"
+    conf = str(datos.get("confianza", "baja")).lower()
+    variables = datos.get("variables") or {}
+    tags, detalle = {}, {}
+    for k, _ in VARIABLES_B:
+        v = variables.get(k) or {}
+        valor = str(v.get("valor") or "sin confirmar").lower()
+        fuente = str(v.get("fuente") or "sin confirmar")
+        if valor != "sin confirmar" and (not fuente or fuente.lower() == "sin confirmar"):
+            valor = "sin confirmar"
+        tags[k] = valor
+        detalle[k] = {"confianza": v.get("confianza"), "fuente": fuente, "dato": v.get("dato")}
+    guardar_etiquetas(job["sig"], "B", tags, detalle)
+    doble = job["validada"] and ver == "CONFIRMA" and job.get("ritmo") != "contradice"
+    try:
+        v36_exec("""INSERT OR REPLACE INTO llave2 (sig, rh_id, veredicto, confianza, submercado, resumen, busqueda, crudo, ts)
+                    VALUES (?,?,?,?,?,?,?,?,?)""",
+                 (job["sig"], job["rh_id"], ver, conf, str(datos.get("submercado") or ""), str(datos.get("resumen") or ""),
+                  busqueda, texto[:6000], datetime.now(timezone.utc).isoformat(timespec="seconds")))
+        v36_exec("UPDATE signals SET llave2 = ?, doble_llave = ? WHERE sig_id = ?", (ver, 1 if doble else 0, job["sig"]))
+    except Exception as e:
+        print(f"[CAPA B] registro: {type(e).__name__}: {e}")
+    icono = {"CONFIRMA": "✅", "NEUTRAL": "➖", "CONTRADICE": "⛔"}[ver]
+    lineas = [f"🔑 <b>LLAVE 2 · {icono} {ver}</b> (confianza {esc(conf)}){' → <b>' + ETQ_DOBLE + '</b>' if doble else ''}"]
+    if datos.get("resumen"):
+        lineas.append(f"• {esc(str(datos['resumen']))}")
+    confirmadas = [(k, tags[k], detalle[k]) for k, _ in VARIABLES_B if tags[k] in ("a favor", "en contra")]
+    for k, val, d in confirmadas[:8]:
+        signo = "🟢" if val == "a favor" else "🔴"
+        fuente = d.get("fuente") or ""
+        enlace = f' <a href="{esc(fuente)}">fuente</a>' if fuente.startswith("http") else ""
+        lineas.append(f"{signo} {k.replace('_', ' ')}: {esc(str(d.get('dato') or val))}{enlace}")
+    sin = sum(1 for k, _ in VARIABLES_B if tags[k] == "sin confirmar")
+    neutras = sum(1 for k, _ in VARIABLES_B if tags[k] == "neutral")
+    lineas.append(f"• Variables: {len(confirmadas)} con fuente · {neutras} neutrales · {sin} sin confirmar")
+    if datos.get("submercado"):
+        lineas.append(f"• Submercado a vigilar: {esc(str(datos['submercado']))}")
+    if busqueda in ("falló", "sin búsqueda web"):
+        lineas.append(f"• ⚠️ Auditor {esc(busqueda)}: veredicto con poca información.")
+    base = job["msg"]
+    if doble:
+        base = base.replace(VER_VALIDADA, ETQ_DOBLE, 1)
+    nuevo = base.replace("🔑 Llave 2: analizando…", "\n".join(lineas))
+    if not edit_telegram(job.get("message_id"), nuevo):
+        send_telegram(f"🔑 <b>{esc(job['rh_id'])}</b> · {esc(job['juego'])}\n" + "\n".join(lineas))
+
+
+def trabajador_capa_b():
+    while True:
+        job = CAPA_B_COLA.get()
+        try:
+            procesar_job_b(job)
+        except Exception as e:
+            print(f"[CAPA B] {type(e).__name__}: {e}")
+        finally:
+            CAPA_B_COLA.task_done()
+
+
+def iniciar_capa_b():
+    if CAPA_B_ON and oai_client is not None:
+        threading.Thread(target=trabajador_capa_b, daemon=True, name="capa-b").start()
+        print(f"[CAPA B] Auditor activo · modelo {CAPA_B_MODEL} · máximo {CAPA_B_MAX_DIA}/día")
+
+
+# ---------------- Capa D: medición por etiqueta ----------------
+
+def _medir(filas):
+    c = [r for r in filas if r["resultado"] in ("GANADA", "PERDIDA", "PUSH", "MEDIA GANADA", "MEDIA PERDIDA")]
+    if not c:
+        return None
+    g = sum(1 for r in c if "GANADA" in r["resultado"])
+    p = sum(1 for r in c if "PERDIDA" in r["resultado"])
+    roi = sum(float(r["neto_u"] or 0) for r in c) / len(c)
+    clvs = [float(r["clv"]) for r in c if r["clv"] is not None]
+    return len(c), g, p, roi, (statistics.mean(clvs) if clvs else None)
+
+
+def lineas_capa_d() -> list:
+    L = []
+    try:
+        filas = v36_rows("""SELECT s.sig_id, s.etiqueta, s.doble_llave, s.alt_delta, s.market_fam, s.resultado, s.neto_u,
+                            COALESCE(s.clv_pct, s.clv_novig_pct) AS clv FROM signals s WHERE s.resultado IS NOT NULL""")
+        val = [r for r in filas if r["etiqueta"] == ETQ_COSECHA]
+        doble = [r for r in val if r["doble_llave"] == 1]
+        sola = [r for r in val if r["doble_llave"] != 1]
+        for nombre, grupo in (("🌠🌠 Doble Llave", doble), ("🌠 sola", sola)):
+            m = _medir(grupo)
+            if m:
+                clv = f" · CLV {m[4] * 100:+.2f}%" if m[4] is not None else ""
+                L.append(f"{nombre}: {m[1]}-{m[2]} en {m[0]} · {m[3]:+.1%} por señal{clv}")
+        for fam in ("totals", "spreads"):
+            ok, n = alt_confirmada(fam)
+            L.append(f"📐 Alternativas {fam.upper()} en 🌠: {n}/{ALT_CONFIRMA_N} cerradas · "
+                     + ("tope Micro levantado (rinden en vivo)." if ok else "tope Micro activo."))
+        etq = v36_rows("""SELECT e.capa, e.variable, e.valor, s.resultado, s.neto_u, COALESCE(s.clv_pct, s.clv_novig_pct) AS clv
+                          FROM senal_etiquetas e JOIN signals s ON s.sig_id = e.sig
+                          WHERE s.resultado IS NOT NULL AND e.valor NOT IN ('sin confirmar', 'sin datos')""")
+        grupos = {}
+        for r in etq:
+            grupos.setdefault((r["capa"], r["variable"], r["valor"]), []).append(r)
+        medidas = []
+        for (capa, var, valor), g in grupos.items():
+            m = _medir(g)
+            if m and m[0] >= VOZ_ETQ_MIN:
+                medidas.append((m[0], capa, var, valor, m))
+        for n, capa, var, valor, m in sorted(medidas, reverse=True)[:14]:
+            clv = f" · CLV {m[4] * 100:+.2f}%" if m[4] is not None else ""
+            L.append(f"Capa {capa} · {var.replace('_', ' ')} = {esc(valor)}: {m[1]}-{m[2]} · {m[3]:+.1%}{clv}")
+        if not medidas:
+            L.append(f"Las etiquetas opinarán con {VOZ_ETQ_MIN}+ señales cerradas cada una.")
+    except Exception as e:
+        print(f"[CAPA D] {type(e).__name__}: {e}")
+    return L
+
+
+def etiquetas_texto(sig: str) -> str:
+    try:
+        filas = v36_rows("SELECT capa, variable, valor FROM senal_etiquetas WHERE sig = ? AND valor NOT IN ('sin confirmar', 'sin datos')", (sig,))
+        return " | ".join(f"{r['capa']}:{r['variable']}={r['valor']}" for r in filas)
+    except Exception:
+        return ""
+
+
 def manejar_comando(texto: str):
     cmd = texto.strip().split()[0].split("@")[0].lower()
     if cmd == "/reporte":
@@ -3511,6 +4077,11 @@ def tareas_fondo():
         procesar_citas()
     except Exception as e:
         print(f"[CITAS] {type(e).__name__}: {e}")
+    try:
+        if V39_STATE["espn_backfill"]:
+            refrescar_espn()
+    except Exception as e:
+        print(f"[CAPA A] {type(e).__name__}: {e}")
     try:
         liquidar_resultados()
     except Exception as e:
@@ -3669,18 +4240,23 @@ def scanner_loop():
         v37_migrate()
         v38_migrate()
         v382_migrate()
+        v39_migrate()
         registrar_arranque()
     except Exception as e:
         print(f"[V3.6] migración: {type(e).__name__}: {e}")
     rehydrate_memory_from_db()
+    iniciar_capa_b()
+    threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.8.2 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V3.9 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"Bankroll: <b>${BANKROLL_USD:,.0f}</b> · Micro {TIER_STAKE_PCT['micro']:.1%} · Base {TIER_STAKE_PCT['base']:.1%} · Alto/Élite {TIER_STAKE_PCT['alto']:.1%} · tope {MAX_EVENT_PCT:.0%} por partido\n"
         f"🌠 Inversión validada: 2.5%–4.9% (o 5%+ con Pinnacle exacta), sin Alt-Lines · Kelly calibrado (inversión mínima ${MIN_INVERSION_USD:,.2f}) · freno {FRENO_DD:.0%}\n"
         f"Cierre {CIERRE_HOUR_ET}:00 AM · Voz y reporte {REPORT_HOUR_ET}:00 AM ET · /voz /reporte /export /aprobar /importar\n"
         f"Biblioteca: {PINECONE_NAMESPACE} · lectura enfocada por deporte {RAG_MIN}-{RAG_MAX} · regla spreads +{SPREAD_GRANDE:g} sin Pinnacle → 🔍\n"
         f"🎯 Cierre: citas {CITA_MIN_1} y {CITA_MIN_2} min antes · CLV real vs Pinnacle/consenso sin margen\n"
+        f"🔑 Doble Llave: Capa A (ESPN) + Capa B ({CAPA_B_MODEL} con búsqueda web, máx {CAPA_B_MAX_DIA}/día) → 🌠🌠 · "
+        f"alternativas NCAAB ≤ {ALT_MAX_COSECHA:g} pts → 🌠 (tope Micro)\n"
         f"Una señal por partido y mercado: <b>{'ON' if ONE_PICK_PER_MARKET else 'OFF'}</b> (excepción desde <b>{SAME_MARKET_OVERRIDE_ROI:.0%}</b> ROI)\n"
         f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro Biblioteca: <b>OBLIGATORIO</b>\n"
         f"CLV + Kelly Dinámico: <b>{'ON' if CLV_ENABLED else 'OFF'}</b> | Persistencia: <b>{esc((DATA_DIR.split() or [DATA_DIR])[0])}</b>\n"
