@@ -1,5 +1,7 @@
 """
-Real Harvest Radar V3.9 ÉLITE (6 dic 2026) — Doble Llave (ideas de Sandy): Capa A contexto automático (ESPN),
+Real Harvest Radar V3.9.1 ÉLITE (6 dic 2026) — la Llave 2 consulta la biblioteca enriquecida rh-libros-v2 (deporte de la
+señal + fichas generales + lecciones en vivo) antes de buscar en la web, y dice qué principio usó.
+V3.9 ÉLITE (6 dic 2026) — Doble Llave (ideas de Sandy): Capa A contexto automático (ESPN),
 Capa B auditor V10.12 con búsqueda web que actualiza la alerta, Capa C 🌠🌠, Capa D medición por etiqueta;
 alternativas NCAAB ≤ 1.5 pts suben a 🌠 con tope Micro hasta confirmarse en vivo.
 V3.8.2 ÉLITE (6 dic 2026) — citas de cierre (CLV real, ideas de Sandy): cada señal y cada sombra
@@ -359,7 +361,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V3.9-ELITE",
+    "version": "V3.9.1-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -2155,7 +2157,7 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
     cos = lambda rows: [r for r in rows if r["etiqueta"] == ETQ_COSECHA]
     cal = lambda rows: [r for r in rows if r["etiqueta"] == ETQ_CALIB]
 
-    L = [f"🌅 <b>{titulo} · Real Harvest V3.9 ÉLITE</b>",
+    L = [f"🌅 <b>{titulo} · Real Harvest V3.9.1 ÉLITE</b>",
          f"{now.astimezone(ET_TZ).strftime('%d/%m/%Y %I:%M %p')} ET · Bankroll ${BANKROLL_USD:,.0f} · 1 u = ${BANKROLL_USD * 0.01:,.2f}", ""]
     L.append("<b>Últimas 24 horas</b>")
     L.append(f"• Enviadas: {len(dia)} (🌠 {len(cos(dia))} · 🔍 {len(cal(dia))})")
@@ -3536,6 +3538,8 @@ CAPA_B_MAX_DIA = int(os.getenv("CAPA_B_MAX_DIA", "30"))
 CAPA_B_RESERVA_VALIDADAS = int(os.getenv("CAPA_B_RESERVA", "10"))
 CAPA_B_MONITOREO = os.getenv("CAPA_B_MONITOREO", "true").lower() == "true"
 VOZ_ETQ_MIN = int(os.getenv("VOZ_ETIQUETA_MIN", "5"))
+CAPA_B_BIBLIOTECA = os.getenv("CAPA_B_BIBLIOTECA", "true").lower() == "true"
+CAPA_B_FRAGMENTOS = int(os.getenv("CAPA_B_FRAGMENTOS", "8"))
 ETQ_DOBLE = "🌠🌠 DOBLE LLAVE"
 
 TV_NACIONAL = {"ESPN", "ESPN2", "ESPNU", "ESPNEWS", "ABC", "CBS", "CBSSN", "CBS SPORTS NETWORK", "FOX", "FS1", "FS2",
@@ -3863,8 +3867,38 @@ def capa_b_cupo(es_validada: bool) -> bool:
     return True
 
 
+def biblioteca_capa_b(job: dict) -> list:
+    """V3.9.1: lee rh-libros-v2 filtrando por el deporte de la señal y las fichas generales."""
+    if not CAPA_B_BIBLIOTECA or oai_client is None or rh_index is None:
+        return []
+    try:
+        consulta = (f"{liga_corta(job['deporte'])} {job['mercado']} {job['seleccion']} · {job['capa_a']} · "
+                    "ventaja de precio frente al cierre, contexto del partido, lesiones, descanso, viaje, altitud, árbitros, ritmo")
+        vec = oai_client.embeddings.create(model="text-embedding-3-small", input=consulta, dimensions=1024).data[0].embedding
+        res = rh_index.query(vector=vec, top_k=CAPA_B_FRAGMENTOS, namespace=PINECONE_NAMESPACE, include_metadata=True,
+                             filter={"deporte": {"$in": [job["deporte"], "general"]}})
+        out = []
+        for m in list(getattr(res, "matches", []) or []):
+            md = getattr(m, "metadata", None) or {}
+            if md.get("text"):
+                out.append({"titulo": str(md.get("title", ""))[:140], "texto": str(md["text"])[:900],
+                            "tipo": md.get("tipo", ""), "score": float(getattr(m, "score", 0) or 0)})
+        return out
+    except Exception as e:
+        print(f"[CAPA B] biblioteca: {type(e).__name__}: {e}")
+        return []
+
+
 def _prompt_capa_b(job: dict) -> str:
     variables = "\n".join(f"- {k}: {d}" for k, d in VARIABLES_B)
+    frag = job.get("biblioteca") or []
+    if frag:
+        principios = "\n".join(f"[{i + 1}] {f['titulo']} ({f['tipo']}): {f['texto']}" for i, f in enumerate(frag))
+        bloque_lib = ("\nPRINCIPIOS DE LA BIBLIOTECA Y LECCIONES EN VIVO (úsalos para pesar cada variable; "
+                      "si un principio dice que una variable no tiene dato o ya está en el precio, respétalo):\n"
+                      f"{principios}\n")
+    else:
+        bloque_lib = ""
     return (
         "Eres la Segunda Llave del ecosistema Real Harvest (Protocolo Maestro V10.12/V10.13). La Primera Llave ya encontró "
         "valor de precio: Hard Rock Bet paga más de lo que vale la apuesta según Pinnacle y el consenso afilado sin margen. "
@@ -3872,7 +3906,8 @@ def _prompt_capa_b(job: dict) -> str:
         "CONFIRMA, es NEUTRAL o CONTRADICE la señal.\n\n"
         f"PARTIDO: {job['juego']} ({job['deporte']}) · inicio {job['hora']}\n"
         f"SEÑAL: {job['mercado']} → {job['seleccion']} @ {job['cuota']} (ROI estimado {job['roi']})\n"
-        f"CAPA A (datos automáticos): {job['capa_a']}\n\n"
+        f"CAPA A (datos automáticos): {job['capa_a']}\n"
+        f"{bloque_lib}\n"
         f"VARIABLES A RASTREAR (todas, sin excepción):\n{variables}\n\n"
         "REGLAS: usa solo datos con fuente; si no hay respaldo en la web, valor 'sin confirmar' y fuente 'sin confirmar'. "
         "Descarta rachas sin causa. No inventes probabilidades. Proyecta alineaciones si aún no son oficiales y dilo.\n\n"
@@ -3880,7 +3915,8 @@ def _prompt_capa_b(job: dict) -> str:
         '{"veredicto":"CONFIRMA|NEUTRAL|CONTRADICE","confianza":"alta|media|baja",'
         '"resumen":"2 o 3 frases en español sencillo","submercado":"tramo o mercado a vigilar, o vacío",'
         '"variables":{"<nombre>":{"valor":"a favor|en contra|neutral|sin confirmar","confianza":"alta|media|baja",'
-        '"fuente":"enlace o sin confirmar","dato":"el dato concreto en una frase"}}}\n'
+        '"fuente":"enlace o sin confirmar","dato":"el dato concreto en una frase"}},'
+        '"principios_usados":["números de los principios de la biblioteca que usaste, por ejemplo 1, 3"]}\n'
         "Incluye en 'variables' TODAS las de la lista, con esos nombres exactos."
     )
 
@@ -3911,6 +3947,7 @@ def encolar_capa_b(job: dict):
 
 
 def procesar_job_b(job: dict):
+    job["biblioteca"] = biblioteca_capa_b(job)
     texto, busqueda = _llamar_auditor(_prompt_capa_b(job))
     datos = _parse_json(texto) or {}
     ver = str(datos.get("veredicto", "NEUTRAL")).upper()
@@ -3952,6 +3989,18 @@ def procesar_job_b(job: dict):
     lineas.append(f"• Variables: {len(confirmadas)} con fuente · {neutras} neutrales · {sin} sin confirmar")
     if datos.get("submercado"):
         lineas.append(f"• Submercado a vigilar: {esc(str(datos['submercado']))}")
+    usados = []
+    for n in datos.get("principios_usados") or []:
+        try:
+            i = int(str(n).strip().strip("[]")) - 1
+            if 0 <= i < len(job["biblioteca"]):
+                usados.append(job["biblioteca"][i]["titulo"])
+        except Exception:
+            continue
+    if usados:
+        lineas.append("📚 Biblioteca: " + esc(" · ".join(dict.fromkeys(usados))[:300]))
+    elif job["biblioteca"]:
+        lineas.append(f"📚 Biblioteca: {len(job['biblioteca'])} principios leídos")
     if busqueda in ("falló", "sin búsqueda web"):
         lineas.append(f"• ⚠️ Auditor {esc(busqueda)}: veredicto con poca información.")
     base = job["msg"]
@@ -4249,13 +4298,13 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.9 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V3.9.1 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"Bankroll: <b>${BANKROLL_USD:,.0f}</b> · Micro {TIER_STAKE_PCT['micro']:.1%} · Base {TIER_STAKE_PCT['base']:.1%} · Alto/Élite {TIER_STAKE_PCT['alto']:.1%} · tope {MAX_EVENT_PCT:.0%} por partido\n"
         f"🌠 Inversión validada: 2.5%–4.9% (o 5%+ con Pinnacle exacta), sin Alt-Lines · Kelly calibrado (inversión mínima ${MIN_INVERSION_USD:,.2f}) · freno {FRENO_DD:.0%}\n"
         f"Cierre {CIERRE_HOUR_ET}:00 AM · Voz y reporte {REPORT_HOUR_ET}:00 AM ET · /voz /reporte /export /aprobar /importar\n"
         f"Biblioteca: {PINECONE_NAMESPACE} · lectura enfocada por deporte {RAG_MIN}-{RAG_MAX} · regla spreads +{SPREAD_GRANDE:g} sin Pinnacle → 🔍\n"
         f"🎯 Cierre: citas {CITA_MIN_1} y {CITA_MIN_2} min antes · CLV real vs Pinnacle/consenso sin margen\n"
-        f"🔑 Doble Llave: Capa A (ESPN) + Capa B ({CAPA_B_MODEL} con búsqueda web, máx {CAPA_B_MAX_DIA}/día) → 🌠🌠 · "
+        f"🔑 Doble Llave: Capa A (ESPN) + Capa B ({CAPA_B_MODEL} + biblioteca rh-libros-v2 + búsqueda web, máx {CAPA_B_MAX_DIA}/día) → 🌠🌠 · "
         f"alternativas NCAAB ≤ {ALT_MAX_COSECHA:g} pts → 🌠 (tope Micro)\n"
         f"Una señal por partido y mercado: <b>{'ON' if ONE_PICK_PER_MARKET else 'OFF'}</b> (excepción desde <b>{SAME_MARKET_OVERRIDE_ROI:.0%}</b> ROI)\n"
         f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro Biblioteca: <b>OBLIGATORIO</b>\n"
