@@ -1,5 +1,6 @@
 """
-Real Harvest Radar V3.9.3 ÉLITE + fuentes.py (8 dic 2026) — la Llave 2 recibe hasta 19 variables con fuente directa
+Real Harvest Radar V3.9.4 ÉLITE · fuentes.py (8 dic 2026) — comando /fuentes (diagnóstico $0 desde Telegram).
+V3.9.3 + fuentes.py (8 dic 2026) — la Llave 2 recibe hasta 19 variables con fuente directa
 ($0: ESPN, CollegeBasketballData, Covers, RotoWire, Google News, Open-Meteo) y busca en la web solo lo que falta;
 sin datos dice SIN COBERTURA (nunca un falso NEUTRAL de confianza alta). Núcleo V3.9.3 intacto.
 V3.9.3 ÉLITE (7 dic 2026) — reglas del Registro (ideas de Sandy y análisis de 242 jugadas):
@@ -377,7 +378,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V3.9.3-ELITE",
+    "version": "V3.9.4-ELITE-FUENTES",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -2280,7 +2281,7 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
 
     br, pico, dd = curva_bankroll()
     var = br - BANKROLL_USD
-    L = [f"🌅 <b>{titulo} · Real Harvest V3.9.3 ÉLITE</b>",
+    L = [f"🌅 <b>{titulo} · Real Harvest V3.9.4 ÉLITE · fuentes.py</b>",
          f"{now.astimezone(ET_TZ).strftime('%d/%m/%Y %I:%M %p')} ET",
          f"💵 Bankroll actual <b>${br:,.2f}</b> (inicio ${BANKROLL_USD:,.2f} · {var:+,.2f} USD · {var / BANKROLL_USD if BANKROLL_USD else 0:+.2%})",
          f"   Punto más alto ${pico:,.2f} · caída desde el pico {dd:.1%} · 1 u = ${BANKROLL_USD * 0.01:,.2f}", ""]
@@ -4551,6 +4552,88 @@ def etiquetas_texto(sig: str) -> str:
         return ""
 
 
+def diagnostico_fuentes() -> str:
+    """V3.9.4 /fuentes: revisa SOLO las fuentes gratuitas de fuentes.py. No llama a The Odds API ni a OpenAI.
+    Las consultas pasan por el caché de /var/data/v2, así que repetir el comando casi no consume nada."""
+    if FUENTES is None:
+        return "🧩 <b>fuentes.py: OFF</b>\nEl archivo no cargó. Revisa en los Logs la línea que empieza con [FUENTES]."
+    F = FUENTES
+    hoy = datetime.now(ET_TZ)
+    L = [f"🧩 <b>FUENTES · Real Harvest V3.9.4</b> · {hoy:%d/%m %I:%M %p} ET", "<i>Sin gasto de The Odds API ni OpenAI</i>", ""]
+
+    def ok(b):
+        return "✅" if b else "⚠️"
+
+    # CollegeBasketballData
+    try:
+        if not F.CBBD_KEY:
+            L.append("⚠️ <b>CBBD</b>: falta CBBD_API_KEY en Render")
+        else:
+            eq = len(F._cbbd("/stats/team/season"))
+            aj = len(F._cbbd("/ratings/adjusted"))
+            ju = len(F._cbbd("/stats/player/season"))
+            L.append(f"{ok(eq and aj)} <b>CBBD</b>: clave activa · temporada {F.CBBD_SEASON} · "
+                     f"stats {eq} equipos · ratings ajustados {aj} · jugadores {ju}")
+            if not (eq and aj):
+                L.append("   La clave está cargada pero CBBD no devolvió datos: revisa la clave o la temporada.")
+    except Exception as e:
+        L.append(f"⚠️ <b>CBBD</b>: {type(e).__name__}")
+
+    # ESPN
+    try:
+        n_ncaab = len((F.espn_scoreboard("basketball_ncaab", f"{hoy:%Y%m%d}") or {}).get("events", []))
+        L.append(f"{ok(n_ncaab)} <b>ESPN</b> calendario NCAAB hoy: {n_ncaab} partidos")
+        partes = []
+        for sp in ("basketball_nba", "americanfootball_nfl", "icehockey_nhl"):
+            partes.append(f"{liga_corta(sp)} {len(F.espn_lesiones_liga(sp))}")
+        L.append(f"✅ <b>ESPN</b> lesiones (equipos con reporte): " + " · ".join(partes))
+    except Exception as e:
+        L.append(f"⚠️ <b>ESPN</b>: {type(e).__name__}")
+
+    # Lesiones NCAAB
+    try:
+        cv, rw = F.covers_ncaab(), F.rotowire_ncaab()
+        n_cv = sum(len(v) for v in cv.values())
+        n_rw = sum(len(v) for v in rw.values())
+        L.append(f"{ok(cv)} <b>Covers</b> NCAAB: {len(cv)} equipos · {n_cv} bajas")
+        L.append(f"{ok(rw)} <b>RotoWire</b> NCAAB: {len(rw)} equipos · {n_rw} bajas"
+                 + ("" if rw else " (si sigue en 0, la página carga su lista con código; Covers queda como principal)"))
+    except Exception as e:
+        L.append(f"⚠️ <b>Lesiones NCAAB</b>: {type(e).__name__}")
+
+    # Google News y Open-Meteo
+    try:
+        n_news = len(F.noticias_equipo("Duke Blue Devils", "basketball"))
+        L.append(f"{ok(n_news)} <b>Google News</b>: {n_news} titulares de prueba (últimos 7 días)")
+    except Exception as e:
+        L.append(f"⚠️ <b>Google News</b>: {type(e).__name__}")
+    try:
+        geo = F._traer("https://geocoding-api.open-meteo.com/v1/search", F.TTL["geo"],
+                       {"name": "Miami", "count": 1, "language": "en"}) or {}
+        L.append(f"{ok(geo.get('results'))} <b>Open-Meteo</b>: {'responde' if geo.get('results') else 'sin respuesta'}")
+    except Exception as e:
+        L.append(f"⚠️ <b>Open-Meteo</b>: {type(e).__name__}")
+    L.append(f"{'✅' if F.APIFY_ACTIVO else '⏸️'} <b>Apify</b>: {'activo' if F.APIFY_ACTIVO else 'apagado (fase 2)'}")
+
+    # Cómo le está yendo a la Llave 2 con datos reales
+    try:
+        ult = v36_rows("SELECT sig, veredicto FROM llave2 ORDER BY ts DESC LIMIT 10")
+        if ult:
+            cuentas = []
+            for r in ult:
+                c = v36_rows("SELECT COUNT(*) AS n FROM senal_etiquetas WHERE sig = ? AND capa = 'B' "
+                             "AND valor NOT IN ('sin confirmar', 'sin datos')", (r["sig"],))[0]["n"]
+                cuentas.append(int(c or 0))
+            sin_cob = sum(1 for r in ult if r["veredicto"] == "SIN COBERTURA")
+            L += ["", f"🔑 <b>Últimas {len(ult)} Llave 2</b>: promedio {statistics.mean(cuentas):.1f} de 19 variables con fuente "
+                      f"(mín {min(cuentas)} · máx {max(cuentas)}) · SIN COBERTURA {sin_cob}"]
+        else:
+            L += ["", "🔑 La Llave 2 todavía no ha corrido desde la instalación."]
+    except Exception as e:
+        L += ["", f"🔑 Llave 2: {type(e).__name__}"]
+    return "\n".join(L)
+
+
 def manejar_comando(texto: str):
     cmd = texto.strip().split()[0].split("@")[0].lower()
     if cmd == "/reporte":
@@ -4571,10 +4654,13 @@ def manejar_comando(texto: str):
     elif cmd == "/importar":
         send_telegram("📦 Para cargar tu experiencia previa, envíame el archivo <b>jugadas_rh.csv</b> como documento "
                       "y escribe <b>/importar</b> en el comentario del archivo.")
+    elif cmd == "/fuentes":
+        enviar_largo(diagnostico_fuentes())
     elif cmd in ("/ayuda", "/start"):
         send_telegram("🌾 <b>Comandos</b>\n/voz — la voz del radar\n/reporte — voz + números\n/export — CSV para Google Sheets\n"
                       "/aprobar — aplicar propuestas o levantar el freno\n/rechazar — descartar propuestas\n"
-                      "/importar — (con el archivo CSV adjunto) cargar tu experiencia previa")
+                      "/importar — (con el archivo CSV adjunto) cargar tu experiencia previa\n"
+                      "/fuentes — estado de las fuentes $0 de la Llave 2 (no gasta The Odds API ni OpenAI)")
 
 
 def tareas_fondo():
@@ -4765,7 +4851,7 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.9.3 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V3.9.4 ÉLITE · fuentes.py</b> activo · 🌾 La voz del radar\n"
         f"Bankroll: <b>${bankroll_actual():,.2f}</b> (inicio ${BANKROLL_USD:,.2f}) · Micro {TIER_STAKE_PCT['micro']:.1%} · Base {TIER_STAKE_PCT['base']:.1%} · Alto/Élite {TIER_STAKE_PCT['alto']:.1%} · tope {MAX_EVENT_PCT:.0%} por partido\n"
         f"🌠 Inversión validada: 2.5%–4.9% · 5%+ → 🔍 con lado contrario en sombra · ML menor de +150 · sin spreads underdog ni de {SPREAD_MAX_COSECHA:g}+ · tope firme {MAX_EVENT_PCT:.0%} por partido (solo dinero real)\n"
         f"Alertas: 5 líneas para ejecutar + ID consecutivo (las actualizaciones responden a la señal original) · CSV con CLV cada noche · Kelly guía hasta {CAL_VIVO_MIN} cierres en vivo por grupo, luego mezcla por confianza (inversión mínima ${MIN_INVERSION_USD:,.2f}) · freno {FRENO_DD:.0%}\n"
