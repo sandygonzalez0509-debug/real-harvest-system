@@ -1,5 +1,13 @@
 """
-Real Harvest Radar V3.9.1 ÉLITE (6 dic 2026) — la Llave 2 consulta la biblioteca enriquecida rh-libros-v2 (deporte de la
+Real Harvest Radar V3.9.3 ÉLITE (7 dic 2026) — reglas del Registro (ideas de Sandy y análisis de 242 jugadas):
+5%+ de ventaja estimada nunca es 🌠 (va 10-28) y su lado contrario se mide en sombra; moneyline con inversión
+solo por debajo de +150; spreads underdog y de 10+ puntos a 🔍; CLV limpio en /export y CSV automático cada noche;
+tope firme de 3% por partido contando solo dinero real; alerta de 5 líneas con ID consecutivo y referencia a la
+señal original; evaluar_categorias decide con dinero real.
+V3.9.2 ÉLITE (7 dic 2026) — bloque 1-2-3 (ideas de Sandy): Kelly guía mientras la calibración
+completa sus confirmaciones en vivo; confianza única según la muestra (n / (n + 40)) en alertas, voz y reporte;
+reporte con ROI real (ganancia ÷ invertido), bankroll exacto, desgloses solo con inversión y acumulado de todo el disco.
+V3.9.1 ÉLITE (6 dic 2026) — la Llave 2 consulta la biblioteca enriquecida rh-libros-v2 (deporte de la
 señal + fichas generales + lecciones en vivo) antes de buscar en la web, y dice qué principio usó.
 V3.9 ÉLITE (6 dic 2026) — Doble Llave (ideas de Sandy): Capa A contexto automático (ESPN),
 Capa B auditor V10.12 con búsqueda web que actualiza la alerta, Capa C 🌠🌠, Capa D medición por etiqueta;
@@ -361,7 +369,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V3.9.1-ELITE",
+    "version": "V3.9.3-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -1333,7 +1341,8 @@ def rehydrate_memory_from_db():
         if r["sig_id"] not in rec["picks"]:
             rec["picks"].append(r["sig_id"])
             rec["stake_sum"] += float(r["stake_pct"] or 0.0)
-            if "stake_tier_pct" in keys and r["stake_tier_pct"]:
+            if ("stake_tier_pct" in keys and r["stake_tier_pct"] and "etiqueta" in keys
+                    and r["etiqueta"] == ETQ_COSECHA):   # V3.9.3: el tope cuenta solo lo invertido
                 rec["tier_pct_sum"] = rec.get("tier_pct_sum", 0.0) + float(r["stake_tier_pct"])
         point = None if r["linea"] is None else round(float(r["linea"]), 4)
         remember_market_pick(r["event_id"], commence, r["mercado"], r["seleccion"], point, float(r["roi_entrada"]))
@@ -1556,7 +1565,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 continue
 
             ev_rec_existing = EVENT_ALERTS.get(ev["id"])
-            used_event_pct = ev_rec_existing["stake_sum"] if ev_rec_existing else 0.0
+            # V3.9.3: el tope del partido cuenta solo lo realmente invertido (🌠), no las 🔍
+            used_event_pct = ev_rec_existing.get("tier_pct_sum", 0.0) if ev_rec_existing else 0.0
             remaining_event_pct = max(0.0, MAX_EVENT_PCT - used_event_pct)
             effective_stake_f = min(stake_f, remaining_event_pct)
 
@@ -1673,7 +1683,6 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
 
             ventaja_sobre_piso = roi - roi_floor_eff
             es_actualizacion = sig in SENT_CACHE
-            monto_str = f" (${BANKROLL * effective_stake_f:,.2f})" if BANKROLL > 0 else ""
             notas = []
             if roi_floor_eff > MIN_ROI:
                 notas.append(f"⚖️ Cuota cargada: piso exigido ajustado a {roi_floor_eff:+.1%}.")
@@ -1683,11 +1692,6 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 notas.append(
                     f"📐 Alt-Line Pricing (Δ{alt_delta:g} pts): Hard Rock rezagado frente a la línea real "
                     f"(Kelly ajustado a {ALT_LINE_KELLY:.2f}x)."
-                )
-            if ev_rec_existing and sig not in ev_rec_existing["picks"]:
-                notas.append(
-                    f"🔗 Correlación intra-partido: inversión ajustada al remanente del partido "
-                    f"(tope {MAX_EVENT_PCT:.0%}; usado {used_event_pct:.2%})."
                 )
             if source.startswith("Consenso"):
                 notas.append("ℹ️ Sin Sharp directo: Kelly ajustado a 0.5x por menor certeza.")
@@ -1701,14 +1705,13 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 notas.append(f"ℹ️ Línea entera: ROI real ajustado por push estimado ({q_push:.1%}).")
             if roi >= SUSPECT_ROI:
                 notas.append("⚠️ ROI extremo: confirma precio vivo en Hard Rock antes de ejecutar.")
-            if es_actualizacion:
-                notas.append("🔁 ACTUALIZACIÓN de una señal ya enviada (mejoró la cuota o el ROI): no es una señal nueva.")
 
-            nota_biblioteca = (
-                f"📚 Biblioteca ({esc(liga_corta(sport))} + generales): {esc(auditoria.get('resumen', ''))}"
-            )
+            resumen_lib = str(auditoria.get("resumen", "") or "").strip()
+            if len(resumen_lib) > 300:
+                resumen_lib = resumen_lib[:297].rstrip() + "…"
+            nota_biblioteca = f"📚 <b>Biblioteca ({esc(liga_corta(sport))} + generales):</b> {esc(resumen_lib)}"
 
-            # V3.6: etiqueta 🌠/🔍, ID y monto en dólares por escalón
+            # V3.6 + V3.9.3: etiqueta 🌠/🔍 con las reglas del perfil, monto con tope firme por partido
             categoria = make_categoria(sport, fam, tier_code)
             factor_nucleo = effective_k_factor
             p_cal, roi_cal, kelly_cal, n_cal, mult_inc = kelly_calibrado(sport, fam, p_est, O, q_push, factor_nucleo)
@@ -1719,55 +1722,94 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             alt_tope = False
             if etiqueta == ETQ_COSECHA and alt_delta > 0 and not alt_confirmada(fam)[0]:
                 tier_monto, alt_tope = "micro", True
-                notas.append(f"📐 V3.9: alternativa en 🌠 con tope Micro hasta que la Capa D la confirme en vivo "
+                notas.append(f"📐 Alternativa en 🌠 con tope Micro hasta que la Capa D la confirme en vivo "
                              f"({alt_confirmada(fam)[1]}/{ALT_CONFIRMA_N}).")
-            stake_usd, stake_tier_pct = stake_usd_calibrado(tier_monto, used_tier, kelly_cal if KELLY_CALIBRADO else effective_stake_f,
-                                                            cosecha=(etiqueta == ETQ_COSECHA))
+            # V3.9.2 (mejoras 1 y 2): Kelly guía mientras el grupo se calibra en vivo; luego mezcla por confianza
+            kelly_monto, modo_kelly, conf_cal, n_vivo_cal = kelly_para_monto(sport, fam, effective_stake_f, kelly_cal)
+            original = None
+            if es_actualizacion:
+                try:
+                    f0 = v36_rows("SELECT rh_id, etiqueta, stake_usd, stake_tier_pct, tg_msg_id FROM signals WHERE sig_id = ?", (sig,))
+                    original = f0[0] if f0 else None
+                except Exception:
+                    original = None
+            if original is not None and original["etiqueta"]:
+                # Una actualización conserva la etiqueta y el monto de la señal original: no se invierte dos veces
+                etiqueta = original["etiqueta"]
+                stake_usd = float(original["stake_usd"] or 0.0)
+                stake_tier_pct = float(original["stake_tier_pct"] or 0.0)
+            else:
+                stake_usd, stake_tier_pct = stake_usd_calibrado(tier_monto, used_tier, kelly_monto,
+                                                                cosecha=(etiqueta == ETQ_COSECHA))
+                if etiqueta == ETQ_COSECHA and stake_usd < MIN_INVERSION_USD:
+                    # V3.9.3: tope firme del partido. Si ya no cabe el mínimo jugable, la señal pasa a observación
+                    etiqueta = ETQ_CALIB
+                    motivo_etq = (f"tope del {MAX_EVENT_PCT:.0%} del partido alcanzado "
+                                  f"(ya invertido {used_tier:.2%} del bankroll)")
+            if ev_rec_existing and sig not in ev_rec_existing["picks"] and used_tier > 0:
+                notas.append(f"🔗 Correlación: este partido ya tiene {used_tier:.2%} invertido; tope firme {MAX_EVENT_PCT:.0%}.")
             capa_a = contexto_capa_a(sport, ev, fam, o["name"], o.get("point"), velocidad)
             usar_b = (not es_actualizacion) and capa_b_cupo(etiqueta == ETQ_COSECHA)
-            rh_id = (SIG_RHID.get(sig) if es_actualizacion else None) or next_rh_id(now_utc)
-            dt_miami = commence.astimezone(ET_TZ)
-            hora_miami = dt_miami.strftime("%d/%m %I:%M %p ET")
-            roi_txt = f"ROI real estimado: <b>{roi:+.1%}</b> ({ventaja_sobre_piso:+.1%} sobre piso exigido)"
+            rh_id = (SIG_RHID.get(sig) or (original["rh_id"] if original is not None else None)) if es_actualizacion else None
+            id_nuevo = not rh_id
+            if id_nuevo:
+                rh_id = tomar_rh_id()
+            hora_miami = hora_inicio_miami(commence)
+
+            # V3.9.3 (regla de Sandy): 5%+ → el otro lado del mercado se mide en sombra
+            contrario = None
+            if roi >= ROI_TRAMPA_MIN and not es_actualizacion:
+                contrario = registrar_contrario(sport, ev, tmarket, mkey, fam, key_out, references, now_utc, rh_id)
+                if contrario:
+                    otro, O2, roi2 = contrario
+                    if otro.get("point") is not None:
+                        l2 = f" {otro['point']:g}" if fam == "totals" else f" {otro['point']:+g}"
+                    else:
+                        l2 = " (ML)"
+                    notas.append(f"🔄 Lado contrario en sombra: {esc(otro['name'])}{esc(l2)} @ {dec_a_am(O2)} "
+                                 f"(ROI estimado {roi2:+.1%}) · se mide sin invertir.")
+
+            # ---------- V3.9.3: alerta en 3 bloques (formato aprobado por Sandy) ----------
+            seleccion_txt = f"{o['name']}{linea_str}" if fam != "h2h" else f"{o['name']} (ML)"
             if etiqueta == ETQ_COSECHA:
-                etq_ver = VER_VALIDADA
-                inversion = (f"• Inversión: <b>${stake_usd:,.2f}</b> ({stake_tier_pct:.2%} de ${bankroll_actual():,.2f}) | {roi_txt}")
+                linea_inv = f"💵 <b>Invertir: {stake_tier_pct:.2%} (${stake_usd:,.2f})</b> · {VER_VALIDADA}"
             else:
-                etq_ver = VER_MONITOREO
-                inversion = f"• Inversión: $0 · solo monitoreo (referencia ${stake_usd:,.2f}) | {roi_txt}"
-
-            # V3.8.1 (idea de Sandy): dos bloques. Arriba lo que se ejecuta; abajo el seguimiento.
-            tecnico = []
+                linea_inv = f"💵 Invertir: $0 · {VER_MONITOREO} (solo observación)"
+            arriba = [
+                f"🕒 <b>EMPIEZA: {hora_miami}</b>",
+                f"<b>{NIVEL_CORTO.get(tier_code, tier_label)} · ID {id_visible(rh_id)}</b>",
+                f"{icono_deporte(sport)} <b>{esc(liga_corta(sport))} · {esc(juego_str)}</b>",
+                f"🎯 <b>{esc(seleccion_txt)} @ {cuota_am}</b> en Hard Rock",
+                linea_inv,
+            ]
+            if es_actualizacion:
+                arriba.append(f"🔁 Actualización de la señal {id_visible(rh_id)}: mejoró la cuota. "
+                              f"Si ya invertiste en la original, no sumes otra.")
+            ajustes_k = [f"{ALT_LINE_KELLY:.2f}x Alt-Line"] if alt_delta > 0 else []
+            if source.startswith("Consenso"):
+                ajustes_k.append("0.5x consenso")
+            medio = [
+                f"• Ejecución: {esc(target_key)} · dec {O:.2f} · cuota vista hace {age_t}s",
+                f"• Probabilidades: p_imp HRB {p_imp:.1%} | p_ref {p_est:.1%} ({esc(source)}, {n_refs}) | "
+                f"p_req({roi_floor_eff:+.1%}) {p_req:.1%}",
+                f"• ROI real estimado: <b>{roi:+.1%}</b> ({ventaja_sobre_piso:+.1%} sobre el piso)",
+                f"• Stake guía (0.25x Kelly{', ya ajustado: ' + ', '.join(ajustes_k) if ajustes_k else ''}): "
+                f"{effective_stake_f:.2%} | calibrado {kelly_cal:.2%} · monto con {modo_kelly} · "
+                f"{texto_confianza(conf_cal, n_vivo_cal)}" + (" · 🛑 freno activo (½)" if freno_factor() < 1 else ""),
+            ]
             if etiqueta != ETQ_COSECHA:
-                tecnico.append(f"• Motivo del monitoreo: {esc(motivo_etq)}")
-            tecnico.append(
-                f"• Probabilidades: p_imp HRB {p_imp:.1%} | p_ref {p_est:.1%} ({esc(source)}, {n_refs}) | p_req({roi_floor_eff:+.1%}) {p_req:.1%}"
-            )
-            tecnico.append(
-                f"• Kelly: guía 0.25x ({effective_stake_f:.2%}) | calibrado: p ajustada {p_cal:.1%} · ROI {roi_cal:+.1%} · confianza {mult_inc:.2f}"
-                + (" · 🛑 freno activo (½)" if freno_factor() < 1 else "")
-            )
-            tecnico += [f"• {n}" for n in notas]
-            tecnico.append(f"• {nota_biblioteca}")
+                medio.append(f"• Motivo de la observación: {esc(motivo_etq)}")
+            abajo = list(notas) + [nota_biblioteca]
             if texto_capa_a(capa_a):
-                tecnico.append(f"• {esc(texto_capa_a(capa_a))}")
-            tecnico.append(f"• ID: {esc(rh_id)}")
+                abajo.append(esc(texto_capa_a(capa_a)))
             if usar_b:
-                tecnico.append("🔑 Llave 2: analizando…")
+                abajo.append("🔑 Llave 2: analizando…")
+            msg = armar_mensaje(arriba, medio, abajo)
 
-            msg = (
-                f"🕒 Horario Miami: <b>{hora_miami}</b>\n"
-                f"<b>{tier_label} · {etq_ver}</b>\n"
-                f"<b>{esc(juego_str)}</b> ({esc(sport)})\n"
-                f"• Mercado: {esc(mkey.upper())} → <b>{esc(o['name'])}{esc(linea_str)}</b>\n"
-                f"• Ejecución: <b>{esc(target_key)}</b> @ <b>{cuota_am}</b> (dec {O:.2f} | hace {age_t}s)\n"
-                f"{inversion}\n"
-                f"\n{SEPARADOR}\n\n"
-                f"📊 <b>SEGUIMIENTO DE PATRONES Y CALIBRACIÓN</b>\n"
-                + "\n".join(tecnico)
-            )
-
-            message_id = send_telegram_id(msg)
+            responder_a = original["tg_msg_id"] if (original is not None and "tg_msg_id" in original.keys()) else None
+            message_id = send_telegram_id(msg, reply_to=responder_a)
+            if not message_id and id_nuevo:
+                devolver_rh_id(rh_id)
             if message_id:
                 SENT_CACHE[sig] = {"odds": O, "roi": roi, "sent_ts": time.time(), "commence": commence}
                 ev_rec = EVENT_ALERTS.setdefault(ev["id"], {"picks": [], "stake_sum": 0.0, "commence": commence})
@@ -1775,7 +1817,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 if sig not in ev_rec["picks"]:
                     ev_rec["picks"].append(sig)
                     ev_rec["stake_sum"] += effective_stake_f
-                    ev_rec["tier_pct_sum"] = ev_rec.get("tier_pct_sum", 0.0) + stake_tier_pct
+                    if etiqueta == ETQ_COSECHA:
+                        ev_rec["tier_pct_sum"] = ev_rec.get("tier_pct_sum", 0.0) + stake_tier_pct
                 SIG_RHID[sig] = rh_id
                 STATE["alerts_sent"] += 1
                 if alt_delta > 0:
@@ -1809,8 +1852,10 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                     try:
                         v36_exec(
                             "UPDATE signals SET rh_id = ?, etiqueta = ?, categoria = ?, alt_delta = ?, "
-                            "stake_tier_pct = ?, stake_usd = ?, regla = ? WHERE sig_id = ? AND rh_id IS NULL",
-                            (rh_id, etiqueta, categoria, round(alt_delta, 2), stake_tier_pct, stake_usd, regla, sig),
+                            "stake_tier_pct = ?, stake_usd = ?, regla = ?, tg_msg_id = ? WHERE sig_id = ? AND rh_id IS NULL",
+                            (rh_id, etiqueta, categoria, round(alt_delta, 2),
+                             stake_tier_pct if etiqueta == ETQ_COSECHA else 0.0,
+                             stake_usd if etiqueta == ETQ_COSECHA else 0.0, regla, message_id, sig),
                         )
                     except Exception as e:
                         print(f"[V3.6] registro: {type(e).__name__}: {e}")
@@ -2068,27 +2113,42 @@ def grade_una(sport: str, mkey: str, sel: str, point, home: str, away: str, scor
 # ---------------- Filtro adaptativo por categoría ----------------
 
 def evaluar_categorias():
+    """V3.9.3: decide con dinero real.
+    · Categoría activa (🌠) → pasa a 🔍 si el CLV es negativo y las jugadas CON INVERSIÓN pierden dinero.
+    · Categoría en 🔍 (sin dinero) → vuelve a 🌠 si el CLV es positivo y sus señales ganan a 1 unidad.
+    Los montos de referencia de las 🔍 nunca cuentan como dinero."""
     try:
         rows = v36_rows("""
-            SELECT categoria, COUNT(*) AS n, AVG(COALESCE(clv_pct, clv_novig_pct)) AS clv, SUM(neto_u) AS neto
+            SELECT categoria, etiqueta, stake_usd, neto_usd, cuota_entrada, resultado,
+                   COALESCE(clv_pct, clv_novig_pct) AS clv
             FROM signals
             WHERE categoria IS NOT NULL AND resultado IN ('GANADA','PERDIDA','PUSH')
-            GROUP BY categoria
         """)
         actuales = {r["categoria"]: r["estado"] for r in v36_rows("SELECT categoria, estado FROM categorias")}
     except Exception as e:
         print(f"[CATEGORÍAS] {type(e).__name__}: {e}")
         return
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    grupos = {}
     for r in rows:
-        cat, n, clv, neto = r["categoria"], int(r["n"] or 0), r["clv"], float(r["neto"] or 0.0)
+        grupos.setdefault(r["categoria"], []).append(r)
+    unidad = BANKROLL_USD * 0.01 or 1.0
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for cat, filas in grupos.items():
+        n = len(filas)
+        clvs = [float(r["clv"]) for r in filas if r["clv"] is not None]
+        clv = statistics.mean(clvs) if clvs else None
+        inv = [r for r in filas if con_inversion(r)]
+        neto_real_u = math.fsum(float(r["neto_usd"] or 0.0) for r in inv) / unidad     # dinero real, en unidades
+        plano_u = math.fsum(_k(r["resultado"], float(r["cuota_entrada"])) for r in filas if not con_inversion(r))
         estado = actuales.get(cat, "cosecha")
         nuevo = estado
+        medida = neto_real_u if estado == "cosecha" else plano_u
         if n >= CAT_MIN_CLOSED and clv is not None:
-            if estado == "cosecha" and clv < 0 and neto < 0:
+            if estado == "cosecha" and len(inv) >= CAT_MIN_CLOSED and clv < 0 and neto_real_u < 0:
                 nuevo = "calibracion"
-            elif estado == "calibracion" and clv > 0 and neto > 0:
+            elif estado == "calibracion" and clv > 0 and plano_u > 0:
                 nuevo = "cosecha"
+        neto = round(medida, 3)
         v36_exec(
             """INSERT INTO categorias (categoria, estado, n_cerradas, clv_prom, neto_u, actualizado_utc)
                VALUES (?, ?, ?, ?, ?, ?)
@@ -2104,46 +2164,95 @@ def evaluar_categorias():
             except Exception as e:
                 print(f"[CATEGORÍAS] evento: {type(e).__name__}: {e}")
             if nuevo == "calibracion":
-                send_telegram(f"🔍 <b>Categoría a monitoreo:</b> {esc(cat)}\n• {n} señales cerradas · CLV {clv_txt} · balance {neto:+.2f} u\n• Sus próximas señales llegarán como 🔍 solo monitoreo.")
+                send_telegram(f"🔍 <b>Categoría a monitoreo:</b> {esc(cat)}\n• {len(inv)} jugadas con inversión · "
+                              f"CLV {clv_txt} · dinero real {neto_real_u * unidad:+,.2f} USD\n"
+                              f"• Sus próximas señales llegarán como 🔍 solo observación.")
             else:
-                send_telegram(f"🌠 <b>Categoría restaurada a Inversión validada:</b> {esc(cat)}\n• {n} señales cerradas · CLV {clv_txt} · balance {neto:+.2f} u")
+                send_telegram(f"🌠 <b>Categoría restaurada a Inversión validada:</b> {esc(cat)}\n"
+                              f"• {n} señales cerradas · CLV {clv_txt} · en observación {plano_u:+.2f} u a 1 unidad")
     V36_STATE["cat_cache_ts"] = 0.0
 
 
 # ---------------- Reporte ejecutivo ----------------
 
+CERRADAS = ("GANADA", "PERDIDA", "PUSH")
+
+
+def con_inversion(r) -> bool:
+    """V3.9.2: una jugada cuenta como inversión solo si fue 🌠 y llevó monto real (> $0).
+    Las 🔍 guardan un monto de referencia que nunca se invirtió: no entra en dinero ni en ROI."""
+    try:
+        return r["etiqueta"] == ETQ_COSECHA and float(r["stake_usd"] or 0.0) > 0.0
+    except (KeyError, IndexError, TypeError, ValueError):
+        return False
+
+
 def _resumen(rows) -> dict:
-    g = sum(1 for r in rows if r["resultado"] == "GANADA")
-    p = sum(1 for r in rows if r["resultado"] == "PERDIDA")
-    pu = sum(1 for r in rows if r["resultado"] == "PUSH")
-    pend = sum(1 for r in rows if r["resultado"] is None)
-    cerradas = [r for r in rows if r["resultado"] in ("GANADA", "PERDIDA", "PUSH")]
-    apostado = math.fsum(float(r["stake_usd"] or 0.0) for r in cerradas)
+    """V3.9.2 (mejora 3): dinero y ROI solo sobre jugadas con inversión.
+    ROI real = ganancia neta ÷ monto invertido en las jugadas cerradas."""
+    inv = [r for r in rows if con_inversion(r)]
+    g = sum(1 for r in inv if r["resultado"] == "GANADA")
+    p = sum(1 for r in inv if r["resultado"] == "PERDIDA")
+    pu = sum(1 for r in inv if r["resultado"] == "PUSH")
+    pend = sum(1 for r in inv if r["resultado"] is None)
+    cerradas = [r for r in inv if r["resultado"] in CERRADAS]
+    invertido = math.fsum(float(r["stake_usd"] or 0.0) for r in cerradas)
     neto = math.fsum(float(r["neto_usd"] or 0.0) for r in cerradas)
     neto_u = math.fsum(float(r["neto_u"] or 0.0) for r in cerradas)
-    clvs = [c for c in (clv_de(r) for r in rows) if c is not None]
+    clvs = [c for c in (clv_de(r) for r in inv) if c is not None]
     return {
-        "n": len(rows), "g": g, "p": p, "pu": pu, "pend": pend,
+        "n": len(inv), "g": g, "p": p, "pu": pu, "pend": pend,
         "wr": (g / (g + p)) if (g + p) else None,
-        "neto": neto, "neto_u": neto_u, "roi": (neto / apostado) if apostado else None,
+        "invertido": invertido, "neto": neto, "neto_u": neto_u,
+        "roi": (neto / invertido) if invertido else None,
         "clv": (statistics.mean(clvs) if clvs else None), "clv_n": len(clvs),
     }
+
+
+def _resumen_observacion(rows) -> dict:
+    """Señales sin inversión (🔍 y anteriores a V3.6): se miden a 1 unidad fija, sin dólares."""
+    obs = [r for r in rows if not con_inversion(r)]
+    cerradas = [r for r in obs if r["resultado"] in CERRADAS]
+    g = sum(1 for r in cerradas if r["resultado"] == "GANADA")
+    p = sum(1 for r in cerradas if r["resultado"] == "PERDIDA")
+    pu = sum(1 for r in cerradas if r["resultado"] == "PUSH")
+    u = math.fsum(_k(r["resultado"], float(r["cuota_entrada"])) for r in cerradas)
+    clvs = [c for c in (clv_de(r) for r in obs) if c is not None]
+    return {
+        "n": len(obs), "g": g, "p": p, "pu": pu, "pend": sum(1 for r in obs if r["resultado"] is None),
+        "wr": (g / (g + p)) if (g + p) else None, "u": u,
+        "roi": (u / len(cerradas)) if cerradas else None,
+        "clv": (statistics.mean(clvs) if clvs else None), "clv_n": len(clvs),
+    }
+
+
+def _txt_clv(s: dict) -> str:
+    return f"{s['clv'] * 100:+.2f}% ({s['clv_n']})" if s["clv"] is not None else "sin dato"
 
 
 def _linea_resumen(nombre: str, s: dict) -> list[str]:
     wr = f"{s['wr']:.1%}" if s["wr"] is not None else "—"
     roi = f"{s['roi']:+.1%}" if s["roi"] is not None else "—"
-    clv = f"{s['clv'] * 100:+.2f}% ({s['clv_n']})" if s["clv"] is not None else "sin dato"
+    return [
+        f"<b>{nombre}</b>: {s['n']} con inversión · {s['g']}-{s['p']}-{s['pu']} · pendientes {s['pend']} · acierto {wr}",
+        f"   Invertido ${s['invertido']:,.2f} · ganancia {s['neto']:+,.2f} USD ({s['neto_u']:+.2f} u) · ROI real {roi} · CLV {_txt_clv(s)}",
+    ]
+
+
+def _linea_observacion(nombre: str, s: dict) -> list[str]:
+    wr = f"{s['wr']:.1%}" if s["wr"] is not None else "—"
+    roi = f"{s['roi']:+.1%}" if s["roi"] is not None else "—"
     return [
         f"<b>{nombre}</b>: {s['n']} señales · {s['g']}-{s['p']}-{s['pu']} · pendientes {s['pend']} · acierto {wr}",
-        f"   Balance {s['neto']:+,.2f} USD ({s['neto_u']:+.2f} u) · ROI {roi} · CLV {clv}",
+        f"   Sin dinero: a 1 u por señal {s['u']:+.2f} u · {roi} por señal · CLV {_txt_clv(s)}",
     ]
 
 
 def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
     now = datetime.now(timezone.utc)
     try:
-        todas = v36_rows("SELECT * FROM signals WHERE etiqueta IS NOT NULL")
+        # V3.9.2: el acumulado lee TODO el historial del disco (también las señales anteriores a la V3.6)
+        todas = v36_rows("SELECT * FROM signals ORDER BY created_utc")
     except Exception as e:
         return f"No pude leer /var/data/v2 ({type(e).__name__})."
     hace24 = now - timedelta(hours=24)
@@ -2156,23 +2265,32 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
     dia = [r for r in todas if en_24h(r)]
     cos = lambda rows: [r for r in rows if r["etiqueta"] == ETQ_COSECHA]
     cal = lambda rows: [r for r in rows if r["etiqueta"] == ETQ_CALIB]
+    previas = lambda rows: [r for r in rows if not r["etiqueta"]]
 
-    L = [f"🌅 <b>{titulo} · Real Harvest V3.9.1 ÉLITE</b>",
-         f"{now.astimezone(ET_TZ).strftime('%d/%m/%Y %I:%M %p')} ET · Bankroll ${BANKROLL_USD:,.0f} · 1 u = ${BANKROLL_USD * 0.01:,.2f}", ""]
+    br, pico, dd = curva_bankroll()
+    var = br - BANKROLL_USD
+    L = [f"🌅 <b>{titulo} · Real Harvest V3.9.3 ÉLITE</b>",
+         f"{now.astimezone(ET_TZ).strftime('%d/%m/%Y %I:%M %p')} ET",
+         f"💵 Bankroll actual <b>${br:,.2f}</b> (inicio ${BANKROLL_USD:,.2f} · {var:+,.2f} USD · {var / BANKROLL_USD if BANKROLL_USD else 0:+.2%})",
+         f"   Punto más alto ${pico:,.2f} · caída desde el pico {dd:.1%} · 1 u = ${BANKROLL_USD * 0.01:,.2f}", ""]
     L.append("<b>Últimas 24 horas</b>")
     L.append(f"• Enviadas: {len(dia)} (🌠 {len(cos(dia))} · 🔍 {len(cal(dia))})")
-    L += ["• " + x for x in _linea_resumen("🌠 Inversión validada", _resumen(cos(dia)))]
-    L += ["• " + x for x in _linea_resumen("🔍 En monitoreo", _resumen(cal(dia)))]
+    L += ["• " + x for x in _linea_resumen("🌠 Inversión validada", _resumen(dia))]
+    L += ["• " + x for x in _linea_observacion("🔍 En monitoreo", _resumen_observacion(cal(dia)))]
     L.append("")
-    L.append("<b>Acumulado histórico</b>")
-    L.append(f"• Enviadas: {len(todas)} (🌠 {len(cos(todas))} · 🔍 {len(cal(todas))})")
-    L += ["• " + x for x in _linea_resumen("🌠 Inversión validada (rentabilidad real)", _resumen(cos(todas)))]
-    L += ["• " + x for x in _linea_resumen("🔍 En monitoreo", _resumen(cal(todas)))]
+    L.append("<b>Acumulado histórico (todo el disco)</b>")
+    n_prev = len(previas(todas))
+    L.append(f"• Registradas: {len(todas)} (🌠 {len(cos(todas))} · 🔍 {len(cal(todas))}"
+             + (f" · anteriores a la V3.6: {n_prev}" if n_prev else "") + ")")
+    L += ["• " + x for x in _linea_resumen("🌠 Inversión validada (rentabilidad real)", _resumen(todas))]
+    L += ["• " + x for x in _linea_observacion("🔍 En monitoreo", _resumen_observacion(cal(todas)))]
+    if n_prev:
+        L += ["• " + x for x in _linea_observacion("Señales anteriores a la V3.6", _resumen_observacion(previas(todas)))]
 
-    # Diagnóstico por categoría
+    # Diagnóstico por categoría: solo jugadas con inversión
     grupos = {}
     for r in todas:
-        if r["categoria"]:
+        if r["categoria"] and con_inversion(r):
             grupos.setdefault(r["categoria"], []).append(r)
     stats = []
     for cat, rows in grupos.items():
@@ -2181,15 +2299,23 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
         if cerr:
             stats.append((cat, s, cerr))
     L.append("")
-    L.append("<b>Diagnóstico operativo</b>")
-    top = sorted([x for x in stats if x[1]["neto_u"] > 0], key=lambda x: -x[1]["neto_u"])[:3]
+    L.append("<b>Diagnóstico operativo</b> (solo jugadas con inversión)")
+    top = sorted([x for x in stats if x[1]["neto"] > 0], key=lambda x: -x[1]["neto"])[:3]
     if top:
-        L.append("💰 Dónde enfocar capital (top 3 por balance):")
+        L.append("💰 Dónde enfocar capital (top 3 por ganancia):")
         for cat, s, cerr in top:
             muestra = "" if cerr >= CAT_MIN_CLOSED else f" · muestra chica ({cerr})"
-            L.append(f"   • {esc(cat)}: {s['g']}-{s['p']}-{s['pu']} · {s['neto_u']:+.2f} u{muestra}")
+            L.append(f"   • {esc(cat)}: {s['g']}-{s['p']}-{s['pu']} · {s['neto']:+,.2f} USD sobre ${s['invertido']:,.2f} · ROI real {s['roi']:+.1%}{muestra}")
     else:
-        L.append("💰 Todavía no hay categorías con balance positivo cerrado.")
+        L.append("💰 Todavía no hay categorías con inversión y ganancia cerrada.")
+    # Calibración en vivo: el mismo número de confianza que ve cada alerta
+    vivo = calibracion_vivo()
+    if vivo:
+        L.append("🎚️ Calibración en vivo (misma confianza que ves en las alertas):")
+        for g, d in sorted(vivo.items(), key=lambda x: -x[1]["n"])[:8]:
+            n_g = int(round(d["n"]))
+            modo = "Kelly guía" if (n_g < CAL_VIVO_MIN or not KELLY_CALIBRADO) else "mezcla guía + calibrado"
+            L.append(f"   • {esc(g)}: {texto_confianza(n_g / (n_g + CAL_PRIOR_N), n_g)} · monto con {modo}")
     try:
         calib = v36_rows("SELECT * FROM categorias WHERE estado = 'calibracion'")
     except Exception:
@@ -2203,6 +2329,10 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
             L.append(f"   • {esc(cat)}: CLV bajo ({s['clv'] * 100:+.2f}%) en {s['clv_n']} cierres")
     else:
         L.append("🔧 Sin categorías en monitoreo ni con CLV negativo por ahora.")
+    contra_txt = lineas_lado_contrario()
+    if contra_txt:
+        L.append("🔄 Regla del lado contrario (señales de 5%+, a 1 unidad):")
+        L += [f"   • {x}" for x in contra_txt]
     L.append("")
     L.append(f"Créditos The Odds API: {STATE.get('credits_left')} · gastados hoy: {STATE.get('daily_credits_spent')}")
     return "\n".join(L)
@@ -2222,9 +2352,10 @@ def enviar_largo(texto: str):
 
 # ---------------- Exportación CSV ----------------
 
-EXPORT_COLS = ["Fecha_Miami", "ID", "Liga", "Partido", "Mercado", "Seleccion", "Cuota_HRB",
-               "Etiqueta", "ROI_Estimado", "CLV", "Inversion_USD", "Resultado", "Neto_USD",
-               "Linea_Cierre", "Cuota_Cierre_HRB", "Fuente_Cierre", "Doble_Llave", "Llave2", "Etiquetas"]
+EXPORT_COLS = ["Fecha_Miami", "ID", "Liga", "Partido", "Mercado", "Seleccion", "Cuota_HRB", "Etiqueta",
+               "ROI_Estimado", "CLV", "Gana_al_cierre", "Inversion_USD", "Resultado", "Neto_USD",
+               "Linea_Cierre", "Cuota_Cierre_HRB", "Fuente_Cierre", "Doble_Llave", "Llave2", "Senal_origen", "Etiquetas"]
+EXPORT_NOCHE = os.getenv("EXPORT_NOCHE", "true").lower() == "true"
 
 
 def dec_a_am(dec: float) -> str:
@@ -2233,7 +2364,24 @@ def dec_a_am(dec: float) -> str:
     return f"+{round((dec - 1) * 100)}" if dec >= 2.0 else f"{round(-100 / (dec - 1))}"
 
 
+def _sel_txt(sel, linea, fam) -> str:
+    if linea is None:
+        return sel or ""
+    return f"{sel} {float(linea):g}" if fam == "totals" else f"{sel} {float(linea):+g}"
+
+
+def _clv_limpio(r):
+    """V3.9.3: solo el CLV real (precio de entrada contra la probabilidad justa al cierre). El dato viejo en
+    puntos de probabilidad no se mezcla en la misma columna."""
+    try:
+        v = r["clv_pct"]
+        return float(v) if v is not None else None
+    except (KeyError, IndexError):
+        return None
+
+
 def exportar_csv() -> bytes:
+    """CSV listo para Google Sheets: señales enviadas + sombras del lado contrario, con CLV limpio."""
     import io
     rows = v36_rows("SELECT * FROM signals ORDER BY created_utc")
     buf = io.StringIO()
@@ -2243,29 +2391,51 @@ def exportar_csv() -> bytes:
         keys = r.keys()
         com = parse_iso(r["commence_utc"] or "")
         fecha = com.astimezone(ET_TZ).strftime("%Y-%m-%d %H:%M") if com else ""
-        linea = r["linea"]
-        if linea is not None:
-            sel = f"{r['seleccion']} {linea:g}" if r["market_fam"] == "totals" else f"{r['seleccion']} {linea:+g}"
-        else:
-            sel = r["seleccion"]
         etq = r["etiqueta"] if "etiqueta" in keys and r["etiqueta"] else ""
-        etq_corta = "VALIDADA" if etq == ETQ_COSECHA else ("MONITOREO" if etq == ETQ_CALIB else "")
+        etq_corta = "VALIDADA" if etq == ETQ_COSECHA else ("MONITOREO" if etq == ETQ_CALIB else "ANTERIOR")
+        clv = _clv_limpio(r)
+        invertido = float(r["stake_usd"] or 0.0) if con_inversion(r) else 0.0
         w.writerow([
-            fecha, r["rh_id"] or "", liga_corta(r["deporte"]), r["juego"], (r["mercado"] or "").upper(), sel,
+            fecha, r["rh_id"] or "", liga_corta(r["deporte"]), r["juego"], (r["mercado"] or "").upper(),
+            _sel_txt(r["seleccion"], r["linea"], r["market_fam"]),
             dec_a_am(float(r["cuota_entrada"])), etq_corta,
             f"{float(r['roi_entrada']) * 100:.2f}%",
-            f"{clv_de(r) * 100:+.2f}%" if clv_de(r) is not None else "",
-            f"{float(r['stake_usd']):.2f}" if r["stake_usd"] is not None else "",
+            f"{clv * 100:+.2f}%" if clv is not None else "",
+            ("SÍ" if clv > 0 else "NO") if clv is not None else "",
+            f"{invertido:.2f}",
             r["resultado"] or "PENDIENTE",
-            f"{float(r['neto_usd']):.2f}" if r["neto_usd"] is not None else "",
+            f"{float(r['neto_usd']):.2f}" if (r["neto_usd"] is not None and invertido > 0) else ("0.00" if r["resultado"] in CERRADAS else ""),
             (f"{float(r['linea_cierre']):g}" if "linea_cierre" in keys and r["linea_cierre"] is not None else ""),
             (dec_a_am(float(r["cuota_cierre"])) if r["cuota_cierre"] else ""),
             (r["fuente_cierre"] or "") if "fuente_cierre" in keys else "",
             ("sí" if "doble_llave" in keys and r["doble_llave"] == 1 else ""),
             (r["llave2"] or "") if "llave2" in keys else "",
+            "",
             etiquetas_texto(r["sig_id"]),
         ])
+    try:
+        sombras = v36_rows("SELECT * FROM sombra WHERE COALESCE(origen, '') <> '' ORDER BY created_utc")
+    except Exception:
+        sombras = []
+    for r in sombras:
+        com = parse_iso(r["commence_utc"] or "")
+        clv = _clv_limpio(r)
+        w.writerow([
+            com.astimezone(ET_TZ).strftime("%Y-%m-%d %H:%M") if com else "", "", liga_corta(r["deporte"]), r["juego"],
+            (r["mercado"] or "").upper(), _sel_txt(r["seleccion"], r["linea"], r["fam"]),
+            dec_a_am(float(r["cuota"])), "CONTRARIO (sombra)", f"{float(r['roi'] or 0) * 100:.2f}%",
+            f"{clv * 100:+.2f}%" if clv is not None else "", ("SÍ" if clv > 0 else "NO") if clv is not None else "",
+            "0.00", r["resultado"] or "PENDIENTE", "0.00" if r["resultado"] in CERRADAS else "",
+            (f"{float(r['linea_cierre']):g}" if r["linea_cierre"] is not None else ""),
+            (dec_a_am(float(r["cuota_cierre"])) if r["cuota_cierre"] else ""),
+            r["fuente_cierre"] or "", "", "", id_visible(r["origen"]), "",
+        ])
     return buf.getvalue().encode("utf-8")
+
+
+def enviar_export(caption: str) -> bool:
+    dia = datetime.now(ET_TZ).strftime("%Y%m%d")
+    return send_document(f"real_harvest_{dia}.csv", exportar_csv(), caption)
 
 
 def send_document(nombre: str, contenido: bytes, caption: str = "") -> bool:
@@ -2358,7 +2528,9 @@ FRENO_FACTOR = float(os.getenv("FRENO_FACTOR", "0.5"))
 VOZ_IA = os.getenv("VOZ_IA", "true").lower() == "true"
 KELLY_CALIBRADO = os.getenv("KELLY_CALIBRADO", "true").lower() == "true"
 VOZ_MIN_N = int(os.getenv("VOZ_MIN_N", "20"))
-RAG_SCORES = {}           # deporte -> lista de puntajes de similitud de la biblioteca
+# V3.9.2: señales en vivo cerradas por deporte|mercado antes de que el Kelly calibrado toque el monto
+CAL_VIVO_MIN = int(os.getenv("CAL_VIVO_MIN", str(VOZ_MIN_N)))
+RAG_SCORES = {}          # deporte -> lista de puntajes de similitud de la biblioteca
 CAL_CACHE = {"ts": -1e9, "grupos": {}}
 PISOS_DIA = {}
 
@@ -2441,7 +2613,7 @@ def calibracion_grupos(force: bool = False) -> dict:
         rows = v36_rows("""SELECT deporte, market_fam, p_ref_entrada, resultado FROM signals
                            WHERE resultado IN ('GANADA','PERDIDA') AND p_ref_entrada IS NOT NULL""")
         rows_s = v36_rows("""SELECT deporte, fam AS market_fam, p_ref AS p_ref_entrada, resultado FROM sombra
-                             WHERE resultado IN ('GANADA','PERDIDA')""")
+                             WHERE resultado IN ('GANADA','PERDIDA') AND COALESCE(origen, '') = ''""")
     except Exception:
         return CAL_CACHE["grupos"]
     try:
@@ -2497,6 +2669,33 @@ def kelly_calibrado(sport, fam, p_est, O, q_push, factor_nucleo):
     return p_cal, roi_cal, stake, n, mult
 
 
+# ---------------- V3.9.2: confianza única por muestra y Kelly guía mientras se calibra ----------------
+
+def confianza_calibracion(sport: str, fam: str) -> tuple[float, int]:
+    """V3.9.2: un solo número de confianza (0 a 1) según cuántas señales en vivo cerró el grupo
+    deporte|mercado. Es el mismo peso con el que la calibración corrige la probabilidad:
+    n / (n + CAL_PRIOR_N). Con 0 señales vale 0; con 20 vale 33%; con 40 vale 50%; con 120, 75%.
+    Se muestra igual en la alerta, en la voz y en el reporte."""
+    n = float(calibracion_vivo().get(grupo_de(sport, fam), {}).get("n", 0) or 0)
+    return n / (n + CAL_PRIOR_N), int(round(n))
+
+
+def kelly_para_monto(sport: str, fam: str, kelly_guia: float, kelly_cal: float):
+    """V3.9.2 (mejora 1): mientras el grupo no completa CAL_VIVO_MIN confirmaciones en vivo, el monto sale
+    del Kelly guía (0.25x con todos sus ajustes). Después, mezcla guía y calibrado según la confianza:
+    cuanto más muestra, más pesa el calibrado. Devuelve (pct, modo, confianza, n_vivo)."""
+    conf, n = confianza_calibracion(sport, fam)
+    if not KELLY_CALIBRADO or n < CAL_VIVO_MIN:
+        return kelly_guia, "Kelly guía", conf, n
+    return (1.0 - conf) * kelly_guia + conf * kelly_cal, "mezcla guía + calibrado", conf, n
+
+
+def texto_confianza(conf: float, n: int) -> str:
+    """Mismo texto en alertas, voz y reporte."""
+    estado = "en calibración" if n < CAL_VIVO_MIN else "calibrado activo"
+    return f"confianza {conf:.0%} ({n}/{CAL_VIVO_MIN} en vivo · {estado})"
+
+
 # ---------------- Bankroll real y freno del 10% ----------------
 
 def curva_bankroll():
@@ -2537,9 +2736,38 @@ def revisar_freno():
 
 # ---------------- Etiqueta (con piso por grupo y calibración) ----------------
 
+# ---------------- V3.9.3: reglas del perfil de inversión (análisis del Registro, 7 dic) ----------------
+ROI_TRAMPA_MIN = float(os.getenv("ROI_TRAMPA_MIN", "0.05"))        # 5%+: zona de error de medición (10-28 en vivo)
+H2H_MAX_DEC = float(os.getenv("H2H_MAX_DEC", "2.5"))                # moneyline con inversión estrictamente < +150
+SPREAD_DOG_COSECHA = os.getenv("SPREAD_DOG_COSECHA", "false").lower() == "true"
+SPREAD_MAX_COSECHA = float(os.getenv("SPREAD_MAX_COSECHA", "10"))   # spreads de 10+ puntos → observación
+MOTIVO_TRAMPA = "ventaja de 5%+ (zona de error de medición: va 10-28 en vivo) · se mide el lado contrario en sombra"
+
+
+def bloqueo_perfil(fam: str, O: float, roi: float, linea) -> str | None:
+    """V3.9.3: reglas fijas que mandan una señal a 🔍 aunque tenga ventaja. Devuelve el motivo o None."""
+    if roi >= ROI_TRAMPA_MIN:
+        return MOTIVO_TRAMPA
+    if fam == "h2h" and O >= H2H_MAX_DEC - 1e-9:
+        return "moneyline de +150 o más (va 7-17 en vivo): solo observación"
+    if fam == "spreads" and linea is not None:
+        try:
+            pt = float(linea)
+        except (TypeError, ValueError):
+            pt = None
+        if pt is not None and pt > 0 and not SPREAD_DOG_COSECHA:
+            return "spread underdog (+) (va 23-29 en vivo): observación hasta que el CLV lo confirme"
+        if pt is not None and abs(pt) >= SPREAD_MAX_COSECHA:
+            return f"spread de {SPREAD_MAX_COSECHA:g}+ puntos (va 10-16 en vivo): observación hasta que el CLV lo confirme"
+    return None
+
+
 def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", roi_cal=None, linea=None):
     if is_period_market(mkey) or fam not in ("spreads", "totals", "h2h"):
         return ETQ_CALIB, "mercado de periodo"
+    motivo_perfil = bloqueo_perfil(fam, O, roi, linea)
+    if motivo_perfil:
+        return ETQ_CALIB, motivo_perfil
     if alt_delta > 0 and not (ALT_COSECHA_ON and sport == "basketball_ncaab" and fam in ("totals", "spreads")
                               and alt_delta <= ALT_MAX_COSECHA):
         return ETQ_CALIB, "línea alternativa (proyectada)"
@@ -2548,11 +2776,8 @@ def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", 
     if fam == "h2h" and O < COSECHA_H2H_MIN_DEC:
         return ETQ_CALIB, "moneyline más cargado que -110"
     piso = COSECHA_ROI_MIN + (piso_offset(sport, fam) if sport else 0.0)
-    en_rango = piso <= roi < COSECHA_ROI_MAX
-    pinnacle_exacta = source.startswith("Pinnacle") and alt_delta == 0
-    if not (en_rango or (roi >= COSECHA_ROI_MAX and pinnacle_exacta)):
-        if roi >= COSECHA_ROI_MAX:
-            return ETQ_CALIB, "ventaja de 5%+ sin línea exacta directa de Pinnacle"
+    # V3.9.3: el 5%+ ya no entra ni con Pinnacle exacta (bloqueo_perfil lo manda a 🔍)
+    if not (piso <= roi < min(COSECHA_ROI_MAX, ROI_TRAMPA_MIN)):
         return ETQ_CALIB, f"ventaja fuera del rango {piso:.1%}–4.9%"
     if roi_cal is not None and roi_cal < piso:
         return ETQ_CALIB, f"la calibración baja la ventaja a {roi_cal:+.1%}"
@@ -2569,12 +2794,16 @@ def stake_usd_calibrado(tier_code, used_tier_pct, kelly_pct, cosecha: bool = Fal
     libre = max(0.0, MAX_EVENT_PCT - used_tier_pct)
     pct = max(0.0, min(techo, kelly_pct * freno_factor(), libre))
     if cosecha and br > 0:
-        # V3.8.1: una 🌠 siempre se puede jugar. El Kelly calibrado manda cuando pide más;
+        # V3.8.1: una 🌠 siempre se puede jugar. El Kelly manda cuando pide más;
         # si pide menos que el mínimo de la casa, se juega el mínimo (dentro del tope del partido).
         pct_min = MIN_INVERSION_USD / br
-        if pct < pct_min and libre >= pct_min:
+        if pct < pct_min and libre >= pct_min - 1e-12:
             pct = pct_min
-    return round(br * pct, 2), pct
+    if br <= 0:
+        return 0.0, 0.0
+    # V3.9.3: tope firme. Se redondea hacia abajo al centavo para no pasar nunca el 3% del partido
+    usd = math.floor(br * pct * 100 + 1e-6) / 100
+    return usd, usd / br
 
 
 # ---------------- Liquidación (señales + sombra) ----------------
@@ -2673,7 +2902,7 @@ def generar_propuestas() -> list[str]:
     """Mira por deporte|mercado si el piso actual deja ganancia en la mesa o deja pasar ruido."""
     try:
         sig = v36_rows("SELECT deporte, market_fam, roi_entrada, cuota_entrada, resultado FROM signals WHERE resultado IN ('GANADA','PERDIDA','PUSH')")
-        som = v36_rows("SELECT deporte, fam, roi, cuota, resultado FROM sombra WHERE resultado IN ('GANADA','PERDIDA','PUSH')")
+        som = v36_rows("SELECT deporte, fam, roi, cuota, resultado FROM sombra WHERE resultado IN ('GANADA','PERDIDA','PUSH') AND COALESCE(origen, '') = ''")
     except Exception:
         return []
     grupos = {}
@@ -2770,7 +2999,7 @@ def construir_voz() -> str:
             ajusta.append(f"🌠 Inversiones validadas en las últimas 24 h: {s['g']}-{s['p']}-{s['pu']} · {s['neto']:+,.2f} USD. Es un día dentro de la varianza normal; el acumulado manda.")
     br, pico, dd = curva_bankroll()
     if br >= BANKROLL_USD:
-        bien.append(f"Bankroll en ${br:,.2f} (empezó en ${BANKROLL_USD:,.0f}).")
+        bien.append(f"Bankroll en ${br:,.2f} (empezó en ${BANKROLL_USD:,.2f}).")
     grupos = {}
     for r in todas:
         if r["categoria"] and cerr(r):
@@ -2789,8 +3018,9 @@ def construir_voz() -> str:
             continue
         dif = d["wr"] - d["p_media"]
         txt = f"{g}: estimó {d['p_media']:.1%} y se ganó {d['wr']:.1%} en {d['n']:.0f}"
-        n_vivo = CAL_CACHE.get("vivo", {}).get(g, {}).get("n", 0)
-        pendiente = "" if n_vivo >= VOZ_MIN_N else f" (el monto se ajusta cuando lo confirme en vivo: {n_vivo:.0f}/{VOZ_MIN_N})"
+        n_vivo = int(round(CAL_CACHE.get("vivo", {}).get(g, {}).get("n", 0)))
+        conf_g = n_vivo / (n_vivo + CAL_PRIOR_N)
+        pendiente = f" ({texto_confianza(conf_g, n_vivo)})"
         if dif >= 0.01:
             bien.append(txt + f" — acierta más de lo que promete; el radar sube su probabilidad {d['ajuste'] * 100:+.1f} pts{pendiente}.")
         elif dif <= -0.01:
@@ -2837,6 +3067,9 @@ def construir_voz() -> str:
         L += ["", "🚦 <b>Filtro por categoría (últimas 24 h)</b>"] + [f"• {x}" for x in filtro_txt]
     if cierre_txt:
         L += ["", "🎯 <b>Contra el cierre (CLV real vs Pinnacle sin margen)</b>"] + [f"• {x}" for x in cierre_txt]
+    contra_txt = lineas_lado_contrario()
+    if contra_txt:
+        L += ["", "🔄 <b>Regla del lado contrario (señales de 5%+)</b>"] + [f"• {x}" for x in contra_txt]
     capa_d_txt = lineas_capa_d()
     if capa_d_txt:
         L += ["", "🔑 <b>Doble Llave y variables (Capa D)</b>"] + [f"• {x}" for x in capa_d_txt]
@@ -2999,7 +3232,7 @@ def _datos_grupos():
         for r in v36_rows("SELECT deporte, market_fam, roi_entrada, p_ref_entrada, cuota_entrada, resultado FROM signals WHERE resultado IN ('GANADA','PERDIDA','PUSH')"):
             grupos.setdefault(grupo_de(r["deporte"], r["market_fam"] or ""), []).append(
                 (float(r["roi_entrada"]), float(r["p_ref_entrada"] or 0), float(r["cuota_entrada"]), r["resultado"], 1.0))
-        for r in v36_rows("SELECT deporte, fam, roi, p_ref, cuota, resultado FROM sombra WHERE resultado IN ('GANADA','PERDIDA','PUSH')"):
+        for r in v36_rows("SELECT deporte, fam, roi, p_ref, cuota, resultado FROM sombra WHERE resultado IN ('GANADA','PERDIDA','PUSH') AND COALESCE(origen, '') = ''"):
             grupos.setdefault(grupo_de(r["deporte"], r["fam"] or ""), []).append(
                 (float(r["roi"]), float(r["p_ref"] or 0), float(r["cuota"]), r["resultado"], 1.0))
         for r in v36_rows("SELECT deporte, fam, roi, p_ref, cuota, resultado FROM historial WHERE resultado IN ('GANADA','PERDIDA','PUSH')"):
@@ -3188,7 +3421,8 @@ def importar_historial_csv(texto: str) -> str:
         fuente = "Pinnacle (Power)" if "Pinnacle directo" in nota else "Multi-Sharp (Power)"
         estrella = (alt == 0 and not (fam == "h2h" and O < COSECHA_H2H_MIN_DEC)
                     and not es_spread_grande(fam, linea, fuente)
-                    and ((COSECHA_ROI_MIN <= roi < COSECHA_ROI_MAX) or (roi >= COSECHA_ROI_MAX and fuente.startswith("Pinnacle"))))
+                    and bloqueo_perfil(fam, O, roi, linea) is None          # V3.9.3: mismas reglas que en vivo
+                    and (COSECHA_ROI_MIN <= roi < COSECHA_ROI_MAX))
         deporte = LIGA_IMPORT.get((f.get("Liga") or "").strip().upper(), (f.get("Liga") or "").strip().lower())
         regs.append((int(f.get("Fila") or 0), deporte, fam, f.get("Evento") or "", sel, linea, round(O, 4), roi,
                      round((1 + roi) / O, 4), alt, fuente, est, int(estrella), ahora))
@@ -3469,7 +3703,7 @@ def lineas_cierre(todas) -> list:
     L = []
     hace24 = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec="seconds")
     try:
-        som = v36_rows("SELECT clv_pct, created_utc FROM sombra WHERE clv_pct IS NOT NULL")
+        som = v36_rows("SELECT clv_pct, created_utc FROM sombra WHERE clv_pct IS NOT NULL AND COALESCE(origen, '') = ''")
         sin = v36_rows("SELECT COUNT(*) AS n FROM citas_cierre WHERE estado = 'sin_cierre' AND hecho_utc >= ?", (hace24,))[0]["n"]
     except Exception:
         som, sin = [], 0
@@ -3591,6 +3825,133 @@ def v39_migrate():
     for c, t in (("doble_llave", "INTEGER"), ("llave2", "TEXT"), ("alt_tope_micro", "INTEGER")):
         if c not in cols:
             v36_exec(f"ALTER TABLE signals ADD COLUMN {c} {t}")
+
+
+# =====================================================================
+# V3.9.3 — LADO CONTRARIO EN SOMBRA · IDs CONSECUTIVOS · ALERTA DE 5 LÍNEAS (ideas de Sandy)
+# =====================================================================
+ICONO_DEPORTE = {"basketball": "🏀", "americanfootball": "🏈", "icehockey": "🏒", "soccer": "⚽", "baseball": "⚾"}
+NIVEL_CORTO = {"micro": "🌱 NIVEL MICRO", "base": "🌾 NIVEL BASE", "alto": "⚡ NIVEL ALTO", "elite": "🔥 NIVEL ÉLITE"}
+TG_MAX = 4000
+ID_LOCK = threading.Lock()
+
+
+def v393_migrate():
+    if "origen" not in _columnas("sombra"):
+        v36_exec("ALTER TABLE sombra ADD COLUMN origen TEXT")
+    if "tg_msg_id" not in _columnas("signals"):
+        v36_exec("ALTER TABLE signals ADD COLUMN tg_msg_id INTEGER")
+    if meta_get("rh_seq") is None:
+        # arranca después de la última señal con ID, para que la numeración siga sin saltos
+        n = int(v36_rows("SELECT COUNT(*) AS c FROM signals WHERE rh_id IS NOT NULL")[0]["c"] or 0)
+        meta_set("rh_seq", n)
+
+
+def tomar_rh_id() -> str:
+    """ID consecutivo global (#0001, #0002…), guardado en el disco: sobrevive reinicios."""
+    with ID_LOCK:
+        n = int(meta_get("rh_seq", "0") or 0) + 1
+        meta_set("rh_seq", n)
+        return f"RH-{n:04d}"
+
+
+def devolver_rh_id(rh_id: str):
+    """Si Telegram no aceptó el mensaje, el número vuelve a quedar libre (no deja huecos)."""
+    with ID_LOCK:
+        try:
+            n = int(str(rh_id).split("-")[-1])
+            if int(meta_get("rh_seq", "0") or 0) == n:
+                meta_set("rh_seq", n - 1)
+        except ValueError:
+            pass
+
+
+def id_visible(rh_id: str) -> str:
+    return "#" + str(rh_id).split("-")[-1] if rh_id else "#—"
+
+
+def hora_inicio_miami(commence: datetime) -> str:
+    """Hora en que EMPIEZA el partido, en hora de Miami (cambia sola con el horario de verano)."""
+    d = commence.astimezone(ET_TZ)
+    return f"{d:%d/%m} · {int(d.strftime('%I'))}:{d:%M} {d:%p} (hora Miami)"
+
+
+def icono_deporte(sport: str) -> str:
+    return ICONO_DEPORTE.get(sport.split("_")[0], "🎯")
+
+
+def armar_mensaje(arriba: list, medio: list, abajo: list) -> str:
+    """Bloques separados solo por un renglón en blanco. Si pasa el límite de Telegram, quita líneas
+    enteras del final del bloque de abajo (nunca corta una etiqueta HTML ni el bloque de ejecución)."""
+    abajo = list(abajo)
+    while True:
+        partes = ["\n".join(arriba), "\n".join(medio)] + (["\n".join(abajo)] if abajo else [])
+        msg = "\n\n".join(p for p in partes if p)
+        if len(msg) <= TG_MAX or not abajo:
+            return msg[:TG_MAX] if len(msg) > TG_MAX else msg
+        abajo.pop(-2 if len(abajo) > 1 and abajo[-1].startswith("🔑") else -1)
+
+
+def registrar_contrario(sport, ev, tmarket, mkey, fam, key_out, references, now_utc, rh_id_origen):
+    """V3.9.3 (regla del lado contrario de Sandy): cuando el radar ve 5%+ de ventaja, guarda el otro lado
+    del mismo mercado como sombra: se liquida y se le mide el cierre, sin invertir."""
+    outs = tmarket.get("outcomes", [])
+    if len(outs) != 2 or is_period_market(mkey):
+        return None
+    try:
+        otro = next(o for o in outs if outcome_key(o) != key_out)
+        O2 = float(otro["price"])
+        ref = references.get(outcome_key(otro))
+        p2 = float(ref[0]) if ref else 1.0 - float(references[key_out][0])
+        q2 = estimate_push_prob(mkey, otro.get("point")) or 0.0
+        roi2 = (1.0 - q2) * (p2 * O2 - 1.0)
+        sig = f"contra|{ev['id']}|{mkey}|{otro['name']}|{otro.get('point')}"
+        v36_exec(
+            "INSERT OR IGNORE INTO sombra (sig, created_utc, event_id, deporte, juego, commence_utc, mercado, fam, "
+            "seleccion, linea, cuota, p_ref, roi, piso, origen) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (sig, now_utc.isoformat(timespec="seconds"), ev["id"], sport, f"{ev['away_team']} @ {ev['home_team']}",
+             ev["commence_time"], mkey, fam, otro["name"], otro.get("point"), round(O2, 4), round(p2, 4),
+             round(roi2, 4), 0.0, rh_id_origen or ""),
+        )
+        agendar_cita("h", sig, sport, ev["id"], ev["commence_time"], mkey, fam, otro["name"], otro.get("point"), O2)
+        return otro, O2, roi2
+    except Exception as e:
+        print(f"[CONTRARIO] {type(e).__name__}: {e}")
+        return None
+
+
+def lineas_lado_contrario() -> list:
+    """Compara las señales de 5%+ con su lado contrario (ambas a 1 unidad, sin dinero)."""
+    L = []
+    try:
+        contra = v36_rows("SELECT cuota, resultado, clv_pct FROM sombra WHERE COALESCE(origen, '') <> '' "
+                          "AND resultado IN ('GANADA','PERDIDA','PUSH')")
+        abiertas = v36_rows("SELECT COUNT(*) AS c FROM sombra WHERE COALESCE(origen, '') <> '' AND resultado IS NULL")[0]["c"]
+        orig = v36_rows("SELECT cuota_entrada, resultado FROM signals WHERE roi_entrada >= ? "
+                        "AND resultado IN ('GANADA','PERDIDA','PUSH')", (ROI_TRAMPA_MIN,))
+    except Exception:
+        return L
+
+    def med(filas, col):
+        g = sum(r["resultado"] == "GANADA" for r in filas)
+        p = sum(r["resultado"] == "PERDIDA" for r in filas)
+        u = sum(_k(r["resultado"], float(r[col])) for r in filas)
+        return g, p, (u / len(filas) if filas else 0.0)
+
+    if orig:
+        g, p, roi = med(orig, "cuota_entrada")
+        L.append(f"Señales de 5%+ (lado que marcó el radar): {g}-{p} · {roi:+.1%} por señal")
+    if contra:
+        g, p, roi = med(contra, "cuota")
+        clvs = [float(r["clv_pct"]) for r in contra if r["clv_pct"] is not None]
+        clv = f" · CLV {statistics.mean(clvs) * 100:+.2f}% ({len(clvs)})" if clvs else ""
+        txt = f"Lado contrario en sombra: {g}-{p} · {roi:+.1%} por señal{clv} · abiertas {abiertas}"
+        if len(contra) >= 30 and roi >= 0.03 and clvs and statistics.mean(clvs) > 0:
+            txt += " — el valor está del otro lado: ya merece evaluarse como 🌠."
+        L.append(txt)
+    elif abiertas:
+        L.append(f"Lado contrario en sombra: {abiertas} abiertas, todavía sin resultado.")
+    return L
 
 
 # ---------------- Capa A: ESPN (gratis) ----------------
@@ -3811,11 +4172,16 @@ def alt_confirmada(fam: str) -> tuple[bool, int]:
 
 # ---------------- Telegram con id (para actualizar la alerta) ----------------
 
-def send_telegram_id(message: str):
+def send_telegram_id(message: str, reply_to=None):
+    """V3.9.3: si es una actualización, el mensaje sale como respuesta a la señal original."""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return None
-    data = urllib.parse.urlencode({"chat_id": TELEGRAM_CHAT_ID, "text": message[:4000], "parse_mode": "HTML",
-                                   "disable_web_page_preview": "true"}).encode("utf-8")
+    campos = {"chat_id": TELEGRAM_CHAT_ID, "text": message[:4000], "parse_mode": "HTML",
+              "disable_web_page_preview": "true"}
+    if reply_to:
+        campos["reply_to_message_id"] = str(reply_to)
+        campos["allow_sending_without_reply"] = "true"
+    data = urllib.parse.urlencode(campos).encode("utf-8")
     for intento in range(3):
         try:
             req = urllib.request.Request(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage", data=data, method="POST")
@@ -4006,9 +4372,16 @@ def procesar_job_b(job: dict):
     base = job["msg"]
     if doble:
         base = base.replace(VER_VALIDADA, ETQ_DOBLE, 1)
-    nuevo = base.replace("🔑 Llave 2: analizando…", "\n".join(lineas))
+    while True:
+        nuevo = base.replace("🔑 Llave 2: analizando…", "\n".join(lineas))
+        if len(nuevo) <= TG_MAX or len(lineas) <= 2:
+            break
+        lineas.pop(-2)          # V3.9.3: quita líneas enteras de la Llave 2 en vez de cortar el mensaje
+    if len(nuevo) > TG_MAX:
+        nuevo = base.replace("🔑 Llave 2: analizando…", lineas[0])
     if not edit_telegram(job.get("message_id"), nuevo):
-        send_telegram(f"🔑 <b>{esc(job['rh_id'])}</b> · {esc(job['juego'])}\n" + "\n".join(lineas))
+        send_telegram_id(f"🔑 <b>Llave 2 de la señal {id_visible(job['rh_id'])}</b> · {esc(job['juego'])}\n"
+                         + "\n".join(lineas), reply_to=job.get("message_id"))
 
 
 def trabajador_capa_b():
@@ -4036,7 +4409,8 @@ def _medir(filas):
         return None
     g = sum(1 for r in c if "GANADA" in r["resultado"])
     p = sum(1 for r in c if "PERDIDA" in r["resultado"])
-    roi = sum(float(r["neto_u"] or 0) for r in c) / len(c)
+    # V3.9.3: a 1 unidad por señal (las 🔍 no llevan dinero; así todas se comparan igual)
+    roi = sum(_k(r["resultado"], float(r["cuota_entrada"])) for r in c) / len(c)
     clvs = [float(r["clv"]) for r in c if r["clv"] is not None]
     return len(c), g, p, roi, (statistics.mean(clvs) if clvs else None)
 
@@ -4045,7 +4419,7 @@ def lineas_capa_d() -> list:
     L = []
     try:
         filas = v36_rows("""SELECT s.sig_id, s.etiqueta, s.doble_llave, s.alt_delta, s.market_fam, s.resultado, s.neto_u,
-                            COALESCE(s.clv_pct, s.clv_novig_pct) AS clv FROM signals s WHERE s.resultado IS NOT NULL""")
+                            s.cuota_entrada, COALESCE(s.clv_pct, s.clv_novig_pct) AS clv FROM signals s WHERE s.resultado IS NOT NULL""")
         val = [r for r in filas if r["etiqueta"] == ETQ_COSECHA]
         doble = [r for r in val if r["doble_llave"] == 1]
         sola = [r for r in val if r["doble_llave"] != 1]
@@ -4058,7 +4432,8 @@ def lineas_capa_d() -> list:
             ok, n = alt_confirmada(fam)
             L.append(f"📐 Alternativas {fam.upper()} en 🌠: {n}/{ALT_CONFIRMA_N} cerradas · "
                      + ("tope Micro levantado (rinden en vivo)." if ok else "tope Micro activo."))
-        etq = v36_rows("""SELECT e.capa, e.variable, e.valor, s.resultado, s.neto_u, COALESCE(s.clv_pct, s.clv_novig_pct) AS clv
+        etq = v36_rows("""SELECT e.capa, e.variable, e.valor, s.resultado, s.neto_u, s.cuota_entrada,
+                          COALESCE(s.clv_pct, s.clv_novig_pct) AS clv
                           FROM senal_etiquetas e JOIN signals s ON s.sig_id = e.sig
                           WHERE s.resultado IS NOT NULL AND e.valor NOT IN ('sin confirmar', 'sin datos')""")
         grupos = {}
@@ -4102,8 +4477,7 @@ def manejar_comando(texto: str):
         v36_exec("DELETE FROM ajustes WHERE estado = 'propuesto'")
         send_telegram("Propuestas descartadas. El radar sigue con los pisos actuales.")
     elif cmd == "/export":
-        dia = datetime.now(ET_TZ).strftime("%Y%m%d")
-        if not send_document(f"real_harvest_{dia}.csv", exportar_csv(), "Real Harvest · listo para Google Sheets"):
+        if not enviar_export("Real Harvest · listo para Google Sheets (CLV limpio + lado contrario)"):
             send_telegram("No pude enviar el archivo CSV en este momento.")
     elif cmd == "/importar":
         send_telegram("📦 Para cargar tu experiencia previa, envíame el archivo <b>jugadas_rh.csv</b> como documento "
@@ -4145,6 +4519,9 @@ def tareas_fondo():
             PISOS_DIA.clear()
             PISOS_DIA.update(pisos)
             generar_propuestas()
+            if EXPORT_NOCHE:
+                # V3.9.3: el CSV con el CLV llega solo cada noche, después del cierre del día
+                enviar_export("🌙 Cierre del día · CSV con CLV para cargar en Google Sheets")
         if local.hour >= REPORT_HOUR_ET and meta_get("ultimo_reporte") != hoy:
             meta_set("ultimo_reporte", hoy)
             liquidar_resultados(force=True)
@@ -4290,6 +4667,7 @@ def scanner_loop():
         v38_migrate()
         v382_migrate()
         v39_migrate()
+        v393_migrate()
         registrar_arranque()
     except Exception as e:
         print(f"[V3.6] migración: {type(e).__name__}: {e}")
@@ -4298,9 +4676,10 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.9.1 ÉLITE</b> activo · 🌾 La voz del radar\n"
-        f"Bankroll: <b>${BANKROLL_USD:,.0f}</b> · Micro {TIER_STAKE_PCT['micro']:.1%} · Base {TIER_STAKE_PCT['base']:.1%} · Alto/Élite {TIER_STAKE_PCT['alto']:.1%} · tope {MAX_EVENT_PCT:.0%} por partido\n"
-        f"🌠 Inversión validada: 2.5%–4.9% (o 5%+ con Pinnacle exacta), sin Alt-Lines · Kelly calibrado (inversión mínima ${MIN_INVERSION_USD:,.2f}) · freno {FRENO_DD:.0%}\n"
+        f"🚀 <b>Real Harvest Radar V3.9.3 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"Bankroll: <b>${bankroll_actual():,.2f}</b> (inicio ${BANKROLL_USD:,.2f}) · Micro {TIER_STAKE_PCT['micro']:.1%} · Base {TIER_STAKE_PCT['base']:.1%} · Alto/Élite {TIER_STAKE_PCT['alto']:.1%} · tope {MAX_EVENT_PCT:.0%} por partido\n"
+        f"🌠 Inversión validada: 2.5%–4.9% · 5%+ → 🔍 con lado contrario en sombra · ML menor de +150 · sin spreads underdog ni de {SPREAD_MAX_COSECHA:g}+ · tope firme {MAX_EVENT_PCT:.0%} por partido (solo dinero real)\n"
+        f"Alertas: 5 líneas para ejecutar + ID consecutivo (las actualizaciones responden a la señal original) · CSV con CLV cada noche · Kelly guía hasta {CAL_VIVO_MIN} cierres en vivo por grupo, luego mezcla por confianza (inversión mínima ${MIN_INVERSION_USD:,.2f}) · freno {FRENO_DD:.0%}\n"
         f"Cierre {CIERRE_HOUR_ET}:00 AM · Voz y reporte {REPORT_HOUR_ET}:00 AM ET · /voz /reporte /export /aprobar /importar\n"
         f"Biblioteca: {PINECONE_NAMESPACE} · lectura enfocada por deporte {RAG_MIN}-{RAG_MAX} · regla spreads +{SPREAD_GRANDE:g} sin Pinnacle → 🔍\n"
         f"🎯 Cierre: citas {CITA_MIN_1} y {CITA_MIN_2} min antes · CLV real vs Pinnacle/consenso sin margen\n"
