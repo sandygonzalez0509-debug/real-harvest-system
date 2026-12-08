@@ -1,5 +1,8 @@
 """
-Real Harvest Radar V3.9.3 ÉLITE (7 dic 2026) — reglas del Registro (ideas de Sandy y análisis de 242 jugadas):
+Real Harvest Radar V3.9.3 ÉLITE + fuentes.py (8 dic 2026) — la Llave 2 recibe hasta 19 variables con fuente directa
+($0: ESPN, CollegeBasketballData, Covers, RotoWire, Google News, Open-Meteo) y busca en la web solo lo que falta;
+sin datos dice SIN COBERTURA (nunca un falso NEUTRAL de confianza alta). Núcleo V3.9.3 intacto.
+V3.9.3 ÉLITE (7 dic 2026) — reglas del Registro (ideas de Sandy y análisis de 242 jugadas):
 5%+ de ventaja estimada nunca es 🌠 (va 10-28) y su lado contrario se mide en sombra; moneyline con inversión
 solo por debajo de +150; spreads underdog y de 10+ puntos a 🔍; CLV limpio en /export y CSV automático cada noche;
 tope firme de 3% por partido contando solo dinero real; alerta de 5 líneas con ID consecutivo y referencia a la
@@ -55,6 +58,11 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from openai import OpenAI
 from pinecone import Pinecone
+try:
+    import fuentes as FUENTES   # capa de datos $0 para la Llave 2 (fuentes.py)
+except Exception as _e_fuentes:
+    FUENTES = None
+    print(f"[FUENTES] no disponible: {type(_e_fuentes).__name__}: {_e_fuentes}")
 
 # --- LLAVES DESDE VARIABLES DE ENTORNO (Render -> Environment) ---
 ODDS_API_KEY = (os.getenv("ODDS_API_KEY") or "").strip()
@@ -1871,7 +1879,10 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                                     "validada": etiqueta == ETQ_COSECHA, "ritmo": capa_a.get("ritmo"),
                                     "juego": juego_str, "deporte": sport, "hora": hora_miami,
                                     "mercado": mkey.upper(), "seleccion": f"{o['name']}{linea_str}", "cuota": cuota_am,
-                                    "roi": f"{roi:+.1%}", "capa_a": texto_capa_a(capa_a) or "sin datos"})
+                                    "roi": f"{roi:+.1%}", "capa_a": texto_capa_a(capa_a) or "sin datos",
+                                    "evento": {"id": ev["id"], "sport_key": sport, "home_team": ev["home_team"],
+                                               "away_team": ev["away_team"], "commence_time": ev["commence_time"]},
+                                    "capa_a_tags": dict(capa_a), "velocidad": velocidad})
 
                 cycle_hits.append({
                     "juego": juego_str,
@@ -3965,8 +3976,12 @@ def _espn_dia(d) -> int:
     url = ("https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/scoreboard"
            f"?dates={d:%Y%m%d}&groups=50&limit=500")
     try:
-        with urllib.request.urlopen(url, timeout=20) as r:
-            eventos = json.loads(r.read().decode("utf-8")).get("events", [])
+        if FUENTES is not None:
+            # fuentes.py + Capa A comparten la misma descarga (caché en DATA_DIR)
+            eventos = (FUENTES.espn_scoreboard("basketball_ncaab", f"{d:%Y%m%d}") or {}).get("events", [])
+        else:
+            with urllib.request.urlopen(url, timeout=20) as r:
+                eventos = json.loads(r.read().decode("utf-8")).get("events", [])
     except Exception as e:
         print(f"[CAPA A] ESPN {d:%d/%m}: {type(e).__name__}")
         return 0
@@ -4273,6 +4288,7 @@ def _prompt_capa_b(job: dict) -> str:
         f"PARTIDO: {job['juego']} ({job['deporte']}) · inicio {job['hora']}\n"
         f"SEÑAL: {job['mercado']} → {job['seleccion']} @ {job['cuota']} (ROI estimado {job['roi']})\n"
         f"CAPA A (datos automáticos): {job['capa_a']}\n"
+        f"{job.get('fuentes_txt') or ''}\n"
         f"{bloque_lib}\n"
         f"VARIABLES A RASTREAR (todas, sin excepción):\n{variables}\n\n"
         "REGLAS: usa solo datos con fuente; si no hay respaldo en la web, valor 'sin confirmar' y fuente 'sin confirmar'. "
@@ -4312,7 +4328,65 @@ def encolar_capa_b(job: dict):
     CAPA_B_COLA.put(job)
 
 
+def _prellenado_capa_a(job: dict) -> dict:
+    """Lo que la V3.9.3 ya sabe (Capa A y velocidad de línea) entra a la ficha sin consultar de nuevo."""
+    t = job.get("capa_a_tags") or {}
+    pre = {}
+    if t.get("altitud") and t["altitud"] != "sin datos":
+        pre["altitud_cancha"] = (t["altitud"], "Capa A (ESPN)")
+    if t.get("gira"):
+        pre["viaje_zona_horaria"] = (t["gira"], "Capa A (ESPN)")
+    if t.get("cancha") == "neutral":
+        pre["torneo_neutral"] = ("cancha neutral", "Capa A (ESPN)")
+    if t.get("tv_nacional"):
+        pre["espectaculo_taquilla"] = (t["tv_nacional"] + (f" · {t['conferencia']}" if t.get("conferencia") else ""),
+                                       "Capa A (ESPN, sin ESPN+)")
+    vel = job.get("velocidad")
+    if vel and vel != "primera foto":
+        pre["movimiento_linea"] = (f"línea {vel} desde la foto anterior del radar", "The Odds API (radar)")
+    ev = job.get("evento") or {}
+    if ev.get("sport_key") == "basketball_ncaab":
+        try:
+            H, A = _equipo_espn(ev["home_team"]), _equipo_espn(ev["away_team"])
+            com = parse_iso(ev.get("commence_time", ""))
+            if H and A and com:
+                previos = [r for r in _historial(H, com.astimezone(ET_TZ).strftime("%Y-%m-%d"))
+                           if A in (r["home"], r["away"])]
+                if previos:
+                    p = max(previos, key=lambda r: r["fecha"])
+                    pre["rivalidad"] = (f"revancha: ya jugaron el {p['fecha']} ({p['away']} {p['as_']:g} - "
+                                        f"{p['hs']:g} {p['home']})", "Capa A (ESPN)")
+        except Exception as e:
+            print(f"[FUENTES] revancha: {type(e).__name__}: {e}")
+    return pre
+
+
+def _ficha_fuentes(job: dict):
+    if FUENTES is None or not job.get("evento"):
+        return None
+    try:
+        return FUENTES.preparar_llave2(job["evento"], capa_a=job.get("capa_a_tags"),
+                                       prellenado=_prellenado_capa_a(job))
+    except Exception as e:
+        print(f"[FUENTES] ficha: {type(e).__name__}: {e}")
+        return None
+
+
+def _etiqueta_honesta(ver: str, conf: str, n_fuente: int) -> tuple[str, str]:
+    """Sin ninguna variable con fuente → SIN COBERTURA. La confianza nunca pasa de lo que sostienen
+    los datos: 1-3 variables con fuente → baja · 4-7 → media como máximo · 8+ → la del auditor."""
+    if n_fuente == 0:
+        return "SIN COBERTURA", "sin datos"
+    orden = ["baja", "media", "alta"]
+    conf = conf if conf in orden else "baja"
+    tope = "baja" if n_fuente <= 3 else ("media" if n_fuente <= 7 else "alta")
+    return ver, orden[min(orden.index(conf), orden.index(tope))]
+
+
 def procesar_job_b(job: dict):
+    ficha = _ficha_fuentes(job)
+    job["fuentes_txt"] = (ficha or {}).get("texto_llave2", "")
+    fv = (ficha or {}).get("variables", {})
     job["biblioteca"] = biblioteca_capa_b(job)
     texto, busqueda = _llamar_auditor(_prompt_capa_b(job))
     datos = _parse_json(texto) or {}
@@ -4326,11 +4400,22 @@ def procesar_job_b(job: dict):
         v = variables.get(k) or {}
         valor = str(v.get("valor") or "sin confirmar").lower()
         fuente = str(v.get("fuente") or "sin confirmar")
+        dato_f = fv.get(k) or {}
+        if dato_f.get("estado") == "CON_FUENTE":
+            # fuentes.py ya trajo el dato: nunca queda como "sin confirmar"
+            if not fuente or fuente.lower() == "sin confirmar":
+                fuente = str(dato_f.get("fuente") or "fuentes.py")
+            if valor == "sin confirmar":
+                valor = "neutral"
+            if not v.get("dato"):
+                v = dict(v, dato=str(dato_f.get("valor") or "")[:220])
         if valor != "sin confirmar" and (not fuente or fuente.lower() == "sin confirmar"):
             valor = "sin confirmar"
         tags[k] = valor
         detalle[k] = {"confianza": v.get("confianza"), "fuente": fuente, "dato": v.get("dato")}
     guardar_etiquetas(job["sig"], "B", tags, detalle)
+    n_fuente = sum(1 for k, _ in VARIABLES_B if tags[k] != "sin confirmar")
+    ver, conf = _etiqueta_honesta(ver, conf, n_fuente)
     doble = job["validada"] and ver == "CONFIRMA" and job.get("ritmo") != "contradice"
     try:
         v36_exec("""INSERT OR REPLACE INTO llave2 (sig, rh_id, veredicto, confianza, submercado, resumen, busqueda, crudo, ts)
@@ -4340,8 +4425,9 @@ def procesar_job_b(job: dict):
         v36_exec("UPDATE signals SET llave2 = ?, doble_llave = ? WHERE sig_id = ?", (ver, 1 if doble else 0, job["sig"]))
     except Exception as e:
         print(f"[CAPA B] registro: {type(e).__name__}: {e}")
-    icono = {"CONFIRMA": "✅", "NEUTRAL": "➖", "CONTRADICE": "⛔"}[ver]
-    lineas = [f"🔑 <b>LLAVE 2 · {icono} {ver}</b> (confianza {esc(conf)}){' → <b>' + ETQ_DOBLE + '</b>' if doble else ''}"]
+    icono = {"CONFIRMA": "✅", "NEUTRAL": "➖", "CONTRADICE": "⛔", "SIN COBERTURA": "⬜"}[ver]
+    conf_txt = "sin variables con fuente" if ver == "SIN COBERTURA" else f"confianza {esc(conf)}"
+    lineas = [f"🔑 <b>LLAVE 2 · {icono} {ver}</b> ({conf_txt}){' → <b>' + ETQ_DOBLE + '</b>' if doble else ''}"]
     if datos.get("resumen"):
         lineas.append(f"• {esc(str(datos['resumen']))}")
     confirmadas = [(k, tags[k], detalle[k]) for k, _ in VARIABLES_B if tags[k] in ("a favor", "en contra")]
@@ -4352,7 +4438,10 @@ def procesar_job_b(job: dict):
         lineas.append(f"{signo} {k.replace('_', ' ')}: {esc(str(d.get('dato') or val))}{enlace}")
     sin = sum(1 for k, _ in VARIABLES_B if tags[k] == "sin confirmar")
     neutras = sum(1 for k, _ in VARIABLES_B if tags[k] == "neutral")
-    lineas.append(f"• Variables: {len(confirmadas)} con fuente · {neutras} neutrales · {sin} sin confirmar")
+    a_favor = sum(1 for k, _ in VARIABLES_B if tags[k] == "a favor")
+    en_contra = sum(1 for k, _ in VARIABLES_B if tags[k] == "en contra")
+    lineas.append(f"• Variables: {n_fuente} con fuente (a favor {a_favor} · en contra {en_contra} · neutrales {neutras}) "
+                  f"· {sin} sin cobertura")
     if datos.get("submercado"):
         lineas.append(f"• Submercado a vigilar: {esc(str(datos['submercado']))}")
     usados = []
@@ -4683,6 +4772,7 @@ def scanner_loop():
         f"Cierre {CIERRE_HOUR_ET}:00 AM · Voz y reporte {REPORT_HOUR_ET}:00 AM ET · /voz /reporte /export /aprobar /importar\n"
         f"Biblioteca: {PINECONE_NAMESPACE} · lectura enfocada por deporte {RAG_MIN}-{RAG_MAX} · regla spreads +{SPREAD_GRANDE:g} sin Pinnacle → 🔍\n"
         f"🎯 Cierre: citas {CITA_MIN_1} y {CITA_MIN_2} min antes · CLV real vs Pinnacle/consenso sin margen\n"
+        f"🧩 fuentes.py: <b>{'ON' if FUENTES is not None else 'OFF'}</b> · la Llave 2 recibe datos directos y busca solo lo que falta · sin datos → SIN COBERTURA\n"
         f"🔑 Doble Llave: Capa A (ESPN) + Capa B ({CAPA_B_MODEL} + biblioteca rh-libros-v2 + búsqueda web, máx {CAPA_B_MAX_DIA}/día) → 🌠🌠 · "
         f"alternativas NCAAB ≤ {ALT_MAX_COSECHA:g} pts → 🌠 (tope Micro)\n"
         f"Una señal por partido y mercado: <b>{'ON' if ONE_PICK_PER_MARKET else 'OFF'}</b> (excepción desde <b>{SAME_MARKET_OVERRIDE_ROI:.0%}</b> ROI)\n"
