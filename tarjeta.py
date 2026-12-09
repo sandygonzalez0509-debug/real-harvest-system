@@ -3,7 +3,8 @@ tarjeta.py · Real Harvest Radar V3.9.5 ÉLITE · Guía Maestra de Identidad Vis
 -----------------------------------------------------------------------------------------------------
 Convierte cada señal del radar en una tarjeta PNG para Telegram.
 · Paleta oficial HEX de la Guía Maestra (fondo · borde neón · texto principal · texto secundario).
-· 14 bloques en orden fijo · altura elástica: la imagen crece hasta mostrar el 100% de las variables.
+· 14 bloques en orden fijo, en formato horizontal de dos columnas (izquierda 1–9 · derecha 10–14) para que
+  Telegram la muestre a todo lo ancho · altura elástica: crece hasta mostrar el 100% de las variables.
 · Íconos dibujados con Pillow (no depende de fuentes de emoji en Render).
 · Fuentes automáticas: al arrancar revisa /var/data/fonts; la primera vez descarga Inter (licencia OFL) desde su
   repositorio oficial y la deja en el disco de Render (respaldo /tmp/fonts). Mientras tanto usa la fuente de Pillow.
@@ -49,8 +50,10 @@ ROJO = "#FF5A6E"
 VERDE = "#3DFF8B"
 
 S = 2                     # supersampling: se dibuja al doble y se reduce (bordes suaves)
-ANCHO = 1080
-M = 34                    # margen exterior
+ANCHO = 1800              # tarjeta horizontal: llena el globo de Telegram a lo ancho
+M = 22                    # margen exterior (borde neón pegado al marco)
+COL_IZQ = 860             # ancho de la columna izquierda (bloques 1–9)
+GUTTER = 26               # separación entre columnas
 
 # ---------------------------------------------------------------- fuentes automáticas (Inter · licencia OFL)
 _DIR = os.path.dirname(os.path.abspath(__file__))
@@ -408,11 +411,12 @@ def ic_logo(d, x, y, s):
 ICONO_NIVEL = {"micro": ic_brote, "base": ic_trigo, "alto": ic_rayo, "elite": ic_llama}
 
 
-# ---------------------------------------------------------------- construcción de la tarjeta
+# ---------------------------------------------------------------- construcción de la tarjeta (horizontal)
 class Lienzo:
-    def __init__(self, alto_max=3000):
+    def __init__(self, alto_max=1800):
         self.img = Image.new("RGBA", (_s(ANCHO), _s(alto_max)), (0, 0, 0, 0))
-        self.y = M + 18
+        self.y = M + 16
+        self.x0, self.x1 = M + 18, ANCHO - M - 18
 
     @property
     def d(self):
@@ -422,317 +426,323 @@ class Lienzo:
 def _encabezado(L, datos):
     d = L.d
     y = L.y
-    ic_logo(d, M + 22, y, 84)
-    f1 = fuente("titulo", 40)
-    texto(d, (M + 124, y + 2), "REAL HARVEST", f1, "#FFFFFF")
-    texto(d, (M + 124, y + 44), "RADAR ", f1, "#FFFFFF")
-    texto(d, (M + 124 + ancho_txt(d, "RADAR ", f1), y + 44), datos.get("version", VERSION_TXT), f1, ORO)
-    xr = ANCHO - M - 330
-    d.line([_s(xr - 22), _s(y + 8), _s(xr - 34), _s(y + 84)], fill=hx("#2EA8FF"), width=_s(3))
-    texto(d, (xr, y + 8), "SEÑAL +EV / ROI", fuente("titulo", 28), "#E6EEFF")
-    texto(d, (xr, y + 46), "Hard Rock Bet (FL)", fuente("titulo", 26), TEXTO_SEC)
-    L.y = y + 108
+    ic_logo(d, L.x0 + 4, y, 84)
+    f1 = fuente("titulo", 44)
+    texto(d, (L.x0 + 108, y + 18), "REAL HARVEST RADAR ", f1, "#FFFFFF")
+    texto(d, (L.x0 + 108 + ancho_txt(d, "REAL HARVEST RADAR ", f1), y + 18), datos.get("version", VERSION_TXT), f1, ORO)
+    f2 = fuente("titulo", 32)
+    der = "SEÑAL +EV / ROI  ·  Hard Rock Bet (FL)"
+    xr = L.x1 - 10 - ancho_txt(d, der, f2)
+    d.line([_s(xr - 24), _s(y + 10), _s(xr - 36), _s(y + 76)], fill=hx("#2EA8FF"), width=_s(3))
+    texto(d, (xr, y + 26), der, f2, "#E6EEFF")
+    L.y = y + 104
 
 
 def _barra_nivel(L, nivel, rh_id):
     p = PALETA[nivel]
     nombre, rango = NIVELES[nivel]
-    x0, x1, y0, alto = M + 22, ANCHO - M - 22, L.y, 92
+    x0, x1, y0, alto = L.x0, L.x1, L.y, 92
     neon_rect(L.img, (x0, y0, x1, y0 + alto), 22, p["neon"], relleno=p["fondo"])
     d = L.d
-    ICONO_NIVEL[nivel](d, x0 + 26, y0 + 16, 60, p["neon"])
+    ICONO_NIVEL[nivel](d, x0 + 24, y0 + 16, 60, p["neon"])
     f = fuente("negra", 44)
-    texto(d, (x0 + 104, y0 + alto / 2), nombre, f, p["texto"], "lm")
-    der = f"ID {rh_id}   |   {rango}"
-    texto(d, (x1 - 28, y0 + alto / 2), der, fuente("negra", 38), p["sec"], "rm")
-    L.y = y0 + alto + 22
+    texto(d, (x0 + 100, y0 + alto / 2), nombre, f, p["texto"], "lm")
+    der = f"ID {rh_id}  |  {rango}"
+    tam = 38
+    while tam > 24 and ancho_txt(d, der, fuente("negra", tam)) > (x1 - x0) - 130 - ancho_txt(d, nombre, f):
+        tam -= 2
+    texto(d, (x1 - 24, y0 + alto / 2), der, fuente("negra", tam), p["sec"], "rm")
+    L.y = y0 + alto + 20
 
 
 def _banda_estado(L, datos):
     cos = datos.get("modo") == "COSECHA"
     p = PALETA["cosecha" if cos else "laboratorio"]
-    x0, x1, y0, alto = M + 22, ANCHO - M - 22, L.y, 82
+    x0, x1, y0, alto = L.x0, L.x1, L.y, 82
     neon_rect(L.img, (x0, y0, x1, y0 + alto), 41, p["neon"], relleno=p["fondo"])
     d = L.d
     if cos:
-        ic_estrella(d, x0 + 70, y0 + 12, 58, ORO)
-        titulo = "INVERSIÓN VALIDADA (COSECHA)"
-        if datos.get("doble_llave"):
-            titulo = "COSECHA · DOBLE LLAVE"
-        texto(d, (x0 + 150, y0 + alto / 2), titulo, fuente("negra", 36), p["texto"], "lm")
-        ic_check(d, x1 - 74, y0 + 16, 50, p["texto"])
+        ic_estrella(d, x0 + 66, y0 + 12, 56, ORO)
+        titulo = "COSECHA · DOBLE LLAVE" if datos.get("doble_llave") else "INVERSIÓN VALIDADA (COSECHA)"
+        tam = 36
+        while tam > 24 and ancho_txt(d, titulo, fuente("negra", tam)) > (x1 - x0) - 220:
+            tam -= 2
+        texto(d, (x0 + 140, y0 + alto / 2), titulo, fuente("negra", tam), p["texto"], "lm")
+        ic_check(d, x1 - 70, y0 + 16, 50, p["texto"])
     else:
-        ic_lupa(d, x0 + 34, y0 + 14, 54, p["texto"])
-        texto(d, (x0 + 112, y0 + alto / 2), "EN MONITOREO · LABORATORIO", fuente("negra", 36), p["texto"], "lm")
-    L.y = y0 + alto + 22
+        ic_lupa(d, x0 + 32, y0 + 14, 54, p["texto"])
+        texto(d, (x0 + 108, y0 + alto / 2), "EN MONITOREO · LABORATORIO", fuente("negra", 34), p["texto"], "lm")
+    L.y = y0 + alto + 18
 
 
 def _fila_fecha(L, datos):
     d = L.d
     y = L.y
-    ic_calendario(d, M + 48, y + 4, 44, "#E6EEFF")
+    ic_calendario(d, L.x0 + 22, y + 4, 44, "#E6EEFF")
     f = fuente("negra", 40)
-    texto(d, (M + 112, y + 26), datos.get("fecha", ""), f, "#FFFFFF", "lm")
-    xs = M + 112 + ancho_txt(d, datos.get("fecha", ""), f) + 30
+    texto(d, (L.x0 + 84, y + 26), datos.get("fecha", ""), f, "#FFFFFF", "lm")
+    xs = L.x0 + 84 + ancho_txt(d, datos.get("fecha", ""), f) + 28
     d.line([_s(xs), _s(y + 4), _s(xs), _s(y + 48)], fill=hx("#5A6A8A"), width=_s(2))
-    ic_reloj(d, xs + 30, y + 4, 44, "#E6EEFF")
-    texto(d, (xs + 92, y + 26), datos.get("hora", ""), f, ORO, "lm")
-    texto(d, (xs + 100 + ancho_txt(d, datos.get("hora", ""), f), y + 28), "(Hora Miami, ET)",
-          fuente("media", 30), TEXTO_SEC, "lm")
-    L.y = y + 74
+    ic_reloj(d, xs + 26, y + 4, 44, "#E6EEFF")
+    texto(d, (xs + 86, y + 26), datos.get("hora", ""), f, ORO, "lm")
+    texto(d, (xs + 96 + ancho_txt(d, datos.get("hora", ""), f), y + 28), "(Hora Miami, ET)",
+          fuente("media", 28), TEXTO_SEC, "lm")
+    L.y = y + 70
 
 
 def _caja_partido(L, datos):
     d = L.d
-    f = fuente("negra", 36)
-    lineas = envolver(d, f"{datos.get('liga', '')} · {datos.get('partido', '')}", f, ANCHO - 2 * M - 170)
-    alto = 30 + 44 * len(lineas)
-    x0, x1, y0 = M + 22, ANCHO - M - 22, L.y
+    f = fuente("negra", 34)
+    x0, x1, y0 = L.x0, L.x1, L.y
+    lineas = envolver(d, f"{datos.get('liga', '')} · {datos.get('partido', '')}", f, (x1 - x0) - 140)
+    alto = 28 + 42 * len(lineas)
     d.rounded_rectangle([_s(x0), _s(y0), _s(x1), _s(y0 + alto)], radius=_s(20), fill=hx(PANEL), outline=hx("#24406E"), width=_s(2))
-    ic_balon(d, x0 + 26, y0 + alto / 2 - 32, 64, datos.get("deporte", ""))
+    ic_balon(d, x0 + 24, y0 + alto / 2 - 30, 60, datos.get("deporte", ""))
     for i, l in enumerate(lineas):
-        texto(d, (x0 + 116, y0 + 16 + 44 * i), l, f, "#FFFFFF")
-    L.y = y0 + alto + 18
+        texto(d, (x0 + 106, y0 + 14 + 42 * i), l, f, "#FFFFFF")
+    L.y = y0 + alto + 16
 
 
 def _caja_pick(L, datos, p_nivel):
     d = L.d
-    x0, x1, y0, alto = M + 22, ANCHO - M - 22, L.y, 96
+    x0, x1, y0, alto = L.x0, L.x1, L.y, 96
     d.rounded_rectangle([_s(x0), _s(y0), _s(x1), _s(y0 + alto)], radius=_s(20), fill=hx(PANEL), outline=hx("#24406E"), width=_s(2))
-    ic_diana(d, x0 + 24, y0 + 18, 60)
-    xi = x0 + 112
+    ic_diana(d, x0 + 22, y0 + 18, 60)
+    xi = x0 + 104
     neon_rect(L.img, (xi, y0 + 10, x1 - 12, y0 + alto - 10), 18, p_nivel["neon"], grosor=2, brillo=8, relleno=p_nivel["fondo"])
     d = L.d
     casa = datos.get("casa", "Hard Rock Bet")
-    f_pick = fuente("negra", 40)
+    f_casa = fuente("negra", 28)
+    ancho_casa = ancho_txt(d, casa, f_casa) + 36
     pick = f"{datos.get('seleccion', '')} @ {datos.get('cuota_am', '')}"
-    f_casa = fuente("negra", 30)
-    ancho_casa = ancho_txt(d, casa, f_casa) + 40
-    max_pick = (x1 - 12 - ancho_casa - 70) - (xi + 26)
-    while ancho_txt(d, pick, f_pick) > max_pick and f_pick.size > 24 * S:
-        f_pick = fuente("negra", int(f_pick.size / S) - 2)
-    texto(d, (xi + 26, y0 + alto / 2), pick, f_pick, "#FFFFFF", "lm")
-    cx1 = x1 - 26
+    max_pick = (x1 - 12 - ancho_casa - 66) - (xi + 22)
+    tam = 40
+    while tam > 22 and ancho_txt(d, pick, fuente("negra", tam)) > max_pick:
+        tam -= 2
+    texto(d, (xi + 22, y0 + alto / 2), pick, fuente("negra", tam), "#FFFFFF", "lm")
+    cx1 = x1 - 24
     cx0 = cx1 - ancho_casa
     d.rounded_rectangle([_s(cx0), _s(y0 + 22), _s(cx1), _s(y0 + alto - 22)], radius=_s(14), fill=hx("#0F3D22"),
                         outline=hx(p_nivel["neon"], 180), width=_s(2))
     texto(d, ((cx0 + cx1) / 2, y0 + alto / 2), casa, f_casa, "#EFFFF4", "mm")
-    texto(d, (cx0 - 20, y0 + alto / 2), "en", fuente("media", 30), TEXTO_SEC, "rm")
-    L.y = y0 + alto + 18
+    texto(d, (cx0 - 16, y0 + alto / 2), "en", fuente("media", 28), TEXTO_SEC, "rm")
+    L.y = y0 + alto + 16
 
 
 def _caja_monto(L, datos):
     cos = datos.get("modo") == "COSECHA"
     p = PALETA["base"] if cos else PALETA["laboratorio"]
-    x0, x1, y0, alto = M + 22, ANCHO - M - 22, L.y, 92
+    x0, x1, y0, alto = L.x0, L.x1, L.y, 92
     neon_rect(L.img, (x0, y0, x1, y0 + alto), 22, p["neon"], grosor=3, brillo=10, relleno="#141A10" if cos else "#0D1F36")
     d = L.d
-    ic_monedas(d, x0 + 30, y0 + 10, 62, ORO if cos else "#7FA8D8")
+    ic_monedas(d, x0 + 26, y0 + 10, 62, ORO if cos else "#7FA8D8")
     usd = float(datos.get("invertir_usd") or 0)
     pct = float(datos.get("invertir_pct") or 0)
     monto = f"Invertir ${usd:,.2f}" + (f" · {pct:.2%}" if cos and pct else "")
     estado = "COSECHA ACTIVA" if cos else (datos.get("estado_operativo") or "SOLO OBSERVACIÓN")
-    disponible = (x1 - 24) - (x0 + 116)
+    disponible = (x1 - 22) - (x0 + 108)
     tam = 38
-    while tam > 24:
+    while tam > 22:
         fm, fe = fuente("negra", tam), fuente("negra", tam - 4)
-        total = ancho_txt(d, monto, fm) + 50 + (76 if cos else 0) + ancho_txt(d, estado, fe)
-        if total <= disponible:
+        if ancho_txt(d, monto, fm) + 48 + (72 if cos else 0) + ancho_txt(d, estado, fe) <= disponible:
             break
         tam -= 2
     fm, fe = fuente("negra", tam), fuente("negra", tam - 4)
-    texto(d, (x0 + 116, y0 + alto / 2), monto, fm, "#FFFFFF", "lm")
-    xm = x0 + 116 + ancho_txt(d, monto, fm) + 24
+    texto(d, (x0 + 108, y0 + alto / 2), monto, fm, "#FFFFFF", "lm")
+    xm = x0 + 108 + ancho_txt(d, monto, fm) + 22
     d.line([_s(xm), _s(y0 + 20), _s(xm), _s(y0 + alto - 20)], fill=hx("#6A6A6A"), width=_s(2))
     if cos:
-        ic_billete(d, xm + 20, y0 + 18, 50)
-        texto(d, (xm + 90, y0 + alto / 2), estado, fe, ORO, "lm")
+        ic_billete(d, xm + 18, y0 + 18, 48)
+        texto(d, (xm + 84, y0 + alto / 2), estado, fe, ORO, "lm")
     else:
-        texto(d, (xm + 24, y0 + alto / 2), estado, fe, PALETA["laboratorio"]["sec"], "lm")
-    L.y = y0 + alto + 22
+        texto(d, (xm + 22, y0 + alto / 2), estado, fe, PALETA["laboratorio"]["sec"], "lm")
+    L.y = y0 + alto + 18
 
 
-def _panel_tecnico(L, datos, p_nivel):
-    """Bloques 7 a 13 dentro del panel técnico (altura según contenido)."""
-    x0, x1 = M + 22, ANCHO - M - 22
-    y_ini = L.y
-    capa = Lienzo(2000)                          # se dibuja aparte para medir la altura real
-    capa.y = 0
-    d = capa.d
-    fx = x0 + 30
-    max_w = x1 - fx - 34
-    f_b, f_n = fuente("media", 27), fuente("normal", 27)
-    alto_l = 37
-    y = 22
+class _Panel:
+    """Dibuja un panel técnico con altura según su contenido (dentro de una columna)."""
 
-    def bullet(etq, valor, color_valor=TEXTO):
-        nonlocal y
-        d.ellipse([_s(fx), _s(y + 9), _s(fx + 16), _s(y + 25)], fill=hx(p_nivel["neon"]))
-        ancho_e = ancho_txt(d, etq + " ", f_b)
-        primera = envolver(d, valor, f_n, max_w - 30 - ancho_e)
-        texto(d, (fx + 30, y), etq, f_b, "#FFFFFF")
-        texto(d, (fx + 30 + ancho_e, y), primera[0] if primera else "", f_n, color_valor)
-        resto = " ".join(primera[1:])
-        y += alto_l
-        if resto:
-            for l in envolver(d, resto, f_n, max_w - 30):
-                texto(d, (fx + 30, y), l, f_n, TEXTO_SEC)
-                y += alto_l
+    def __init__(self, x0, x1, p_nivel):
+        self.x0, self.x1, self.p = x0, x1, p_nivel
+        self.capa = Lienzo(1600)
+        self.d = self.capa.d
+        self.fx = x0 + 26
+        self.max_w = x1 - self.fx - 28
+        self.f_b, self.f_n = fuente("media", 27), fuente("normal", 27)
+        self.al = 37
+        self.y = 20
+        self.cajas_oro = []
 
-    def separador():
-        nonlocal y
-        y += 8
-        d.line([_s(fx), _s(y), _s(x1 - 30), _s(y)], fill=hx("#2B4470"), width=_s(2))
-        y += 16
-
-    def seccion(icono, titulo, cuerpo, color_t="#FFFFFF", color_c=TEXTO):
-        nonlocal y
-        icono(d, fx, y + 2, 34)
-        ancho_t = ancho_txt(d, titulo + " ", f_b) if titulo else 0
-        lineas = envolver(d, cuerpo, f_n, max_w - 54 - ancho_t)
-        texto(d, (fx + 54, y), titulo, f_b, color_t)
-        texto(d, (fx + 54 + ancho_t, y), lineas[0] if lineas else "", f_n, color_c)
-        y += alto_l
+    def bullet(self, etq, valor, color_valor=TEXTO):
+        d, fx = self.d, self.fx
+        d.ellipse([_s(fx), _s(self.y + 9), _s(fx + 16), _s(self.y + 25)], fill=hx(self.p["neon"]))
+        ancho_e = ancho_txt(d, etq + " ", self.f_b)
+        lineas = envolver(d, valor, self.f_n, self.max_w - 28 - ancho_e)
+        texto(d, (fx + 28, self.y), etq, self.f_b, "#FFFFFF")
+        texto(d, (fx + 28 + ancho_e, self.y), lineas[0] if lineas else "", self.f_n, color_valor)
+        self.y += self.al
         resto = " ".join(lineas[1:])
         if resto:
-            for l in envolver(d, resto, f_n, max_w - 54):
-                texto(d, (fx + 54, y), l, f_n, color_c)
-                y += alto_l
+            for l in envolver(d, resto, self.f_n, self.max_w - 28):
+                texto(d, (fx + 28, self.y), l, self.f_n, TEXTO_SEC)
+                self.y += self.al
 
-    # (7) Ejecución, probabilidades y ROI
-    bullet("Ejecución:", datos.get("ejecucion", ""))
-    bullet("Probabilidades:", datos.get("probabilidades", ""))
-    bullet("ROI real estimado:", datos.get("roi_txt", ""), p_nivel["neon"])
-    # (8) Kelly y stakes
-    bullet("Stake guía:", datos.get("stake_guia", ""))
-    bullet("Stake calibrado:", datos.get("stake_calibrado", ""))
-    # (9) Motivo
-    bullet("Motivo:", datos.get("motivo", ""))
-    # (10) Alt-Line
-    alt = float(datos.get("alt_delta") or 0)
-    if alt > 0:
-        separador()
-        seccion(lambda dd, xx, yy, ss: ic_triangulo(dd, xx + 4, yy + 2, ss - 4, VERDE),
-                f"Alt-Line Pricing (Δ{alt:.2f} pts):",
-                "Hard Rock rezagado frente a la línea real " + f"(Kelly ajustado a {datos.get('alt_kelly', '0.70x')}).")
-    # (11) Biblioteca
-    separador()
-    bib = datos.get("biblioteca") or {}
-    titulo_b = f"Biblioteca ({datos.get('liga', '')} + generales)" + (" dice NO:" if bib.get("dice_no") else ":")
-    seccion(lambda dd, xx, yy, ss: ic_libros(dd, xx, yy, ss), titulo_b, bib.get("texto", ""),
-            ROJO if bib.get("dice_no") else "#FFFFFF")
-    # (12) Capa A
-    separador()
-    seccion(lambda dd, xx, yy, ss: ic_diana(dd, xx, yy, ss, "#E84B5F"), "Capa A:", datos.get("capa_a") or "sin datos")
-    for n in datos.get("notas") or []:
-        separador()
-        seccion(lambda dd, xx, yy, ss: dd.ellipse([_s(xx + 8), _s(yy + 8), _s(xx + 26), _s(yy + 26)], fill=hx(TEXTO_SEC)),
-                "", n, color_c=TEXTO_SEC)
-    y += 14
-    # (13) Llave 2
-    l2 = datos.get("llave2") or {}
-    l2_y0 = y
-    y += 20
-    fk = fuente("negra", 30)
-    ic_llave(d, fx + 4, y, 42)
-    titulo = "Llave 2:"
-    estado = l2.get("estado", "analizando")
-    if estado == "analizando":
-        cuerpo = ["analizando el contexto del partido…"]
-    elif estado == "no_consultada":
-        cuerpo = [l2.get("motivo") or "no se consultó en esta señal."]
-    else:
-        conteo = (f"{l2.get('veredicto', '')} · confianza {l2.get('confianza', '')} · {l2.get('n_fuente', 0)}/19 fuentes · "
-                  f"{l2.get('a_favor', 0)} a favor · {l2.get('en_contra', 0)} en contra · {l2.get('neutrales', 0)} neutrales")
-        if l2.get("veredicto") == "SIN COBERTURA":
-            conteo = "SIN COBERTURA · 0/19 variables con fuente"
-        hall = []
-        for h in l2.get("hallazgos") or []:
-            if isinstance(h, dict):
-                hall.append(("🟢 " if h.get("signo") == "+" else "🔴 ") + str(h.get("texto", "")))
-            else:
-                hall.append(str(h))
-        cuerpo = [conteo] + ([l2["resumen"]] if l2.get("resumen") else []) + hall
-        if l2.get("submercado"):
-            cuerpo.append(f"Submercado a vigilar: {l2['submercado']}")
-    texto(d, (fx + 60, y + 4), titulo, fk, ORO)
-    yy = y + 4
-    primero = True
-    for bloque in cuerpo:
-        color = "#FFFFFF" if primero else TEXTO
-        if bloque.startswith("🔴") or bloque.startswith("🟢"):
-            color = ROJO if bloque.startswith("🔴") else VERDE
-            bloque = bloque[1:].strip()
-        sangria = fx + 60 + (ancho_txt(d, titulo + " ", fk) if primero else 0)
-        lineas = envolver(d, bloque, f_n if not primero else fuente("media", 27), x1 - 40 - sangria)
-        for i, l in enumerate(lineas):
-            texto(d, (sangria if i == 0 else fx + 60, yy + (2 if primero else 0)), l, fuente("media", 27) if primero else f_n, color)
-            yy += alto_l
-            if i == 0 and primero and len(lineas) > 1:
-                rest = envolver(d, " ".join(lineas[1:]), fuente("media", 27), x1 - 40 - (fx + 60))
-                for r in rest:
-                    texto(d, (fx + 60, yy), r, fuente("media", 27), color)
-                    yy += alto_l
-                break
-        primero = False
-    y = max(yy, y + 50) + 18
-    l2_y1 = y
-    y += 22
-    alto_panel = y
-    # Panel y caja dorada de la Llave 2, dibujados en la tarjeta con la altura real
-    principal = L.img
-    neon_rect(principal, (x0, y_ini, x1, y_ini + alto_panel), 22, "#2B4D86", grosor=2, brillo=6, relleno="#0A1428")
-    neon_rect(principal, (x0 + 14, y_ini + l2_y0, x1 - 14, y_ini + l2_y1), 20, ORO, grosor=3, brillo=10, relleno="#1A1606")
-    recorte = capa.img.crop((0, 0, capa.img.width, _s(alto_panel)))
-    principal.alpha_composite(recorte, (0, _s(y_ini)))
-    L.y = y_ini + alto_panel + 22
+    def separador(self):
+        self.y += 8
+        self.d.line([_s(self.fx), _s(self.y), _s(self.x1 - 26), _s(self.y)], fill=hx("#2B4470"), width=_s(2))
+        self.y += 16
+
+    def seccion(self, icono, titulo, cuerpo, color_t="#FFFFFF", color_c=TEXTO):
+        d, fx = self.d, self.fx
+        icono(d, fx, self.y + 2, 34)
+        ancho_t = ancho_txt(d, titulo + " ", self.f_b) if titulo else 0
+        lineas = envolver(d, cuerpo, self.f_n, self.max_w - 52 - ancho_t)
+        texto(d, (fx + 52, self.y), titulo, self.f_b, color_t)
+        texto(d, (fx + 52 + ancho_t, self.y), lineas[0] if lineas else "", self.f_n, color_c)
+        self.y += self.al
+        resto = " ".join(lineas[1:])
+        if resto:
+            for l in envolver(d, resto, self.f_n, self.max_w - 52):
+                texto(d, (fx + 52, self.y), l, self.f_n, color_c)
+                self.y += self.al
+
+    def llave2(self, l2):
+        d, fx = self.d, self.fx
+        self.y += 6
+        y0 = self.y
+        self.y += 18
+        fk = fuente("negra", 30)
+        ic_llave(d, fx + 2, self.y, 42)
+        titulo = "Llave 2:"
+        estado = l2.get("estado", "analizando")
+        if estado == "analizando":
+            cuerpo = ["analizando el contexto del partido…"]
+        elif estado == "no_consultada":
+            cuerpo = [l2.get("motivo") or "no se consultó en esta señal."]
+        else:
+            conteo = (f"{l2.get('veredicto', '')} · confianza {l2.get('confianza', '')} · {l2.get('n_fuente', 0)}/19 fuentes · "
+                      f"{l2.get('a_favor', 0)} a favor · {l2.get('en_contra', 0)} en contra · {l2.get('neutrales', 0)} neutrales")
+            if l2.get("veredicto") == "SIN COBERTURA":
+                conteo = "SIN COBERTURA · 0/19 variables con fuente"
+            hall = []
+            for h in l2.get("hallazgos") or []:
+                if isinstance(h, dict):
+                    hall.append(("🟢 " if h.get("signo") == "+" else "🔴 ") + str(h.get("texto", "")))
+                else:
+                    hall.append(str(h))
+            cuerpo = [conteo] + ([l2["resumen"]] if l2.get("resumen") else []) + hall
+            if l2.get("submercado"):
+                cuerpo.append(f"Submercado a vigilar: {l2['submercado']}")
+        texto(d, (fx + 58, self.y + 4), titulo, fk, ORO)
+        yy = self.y + 4
+        f_m = fuente("media", 27)
+        for n, bloque in enumerate(cuerpo):
+            color = "#FFFFFF" if n == 0 else TEXTO
+            if bloque.startswith("🔴") or bloque.startswith("🟢"):
+                color = ROJO if bloque.startswith("🔴") else VERDE
+                bloque = bloque[1:].strip()
+            fnt = f_m if n == 0 else self.f_n
+            sangria = fx + 58 + (ancho_txt(d, titulo + " ", fk) if n == 0 else 0)
+            primera = envolver(d, bloque, fnt, self.x1 - 36 - sangria)
+            texto(d, (sangria, yy + (2 if n == 0 else 0)), primera[0] if primera else "", fnt, color)
+            yy += self.al
+            resto = " ".join(primera[1:])
+            if resto:
+                for r in envolver(d, resto, fnt, self.x1 - 36 - (fx + 58)):
+                    texto(d, (fx + 58, yy), r, fnt, color)
+                    yy += self.al
+        self.y = max(yy, self.y + 50) + 16
+        self.cajas_oro.append((y0, self.y))
+        self.y += 4
+
+    def pegar(self, L, y_ini):
+        alto = self.y + 18
+        neon_rect(L.img, (self.x0, y_ini, self.x1, y_ini + alto), 22, "#2B4D86", grosor=2, brillo=6, relleno="#0A1428")
+        for a, b in self.cajas_oro:
+            neon_rect(L.img, (self.x0 + 12, y_ini + a, self.x1 - 12, y_ini + b), 20, ORO, grosor=3, brillo=10, relleno="#1A1606")
+        L.img.alpha_composite(self.capa.img.crop((0, 0, self.capa.img.width, _s(alto))), (0, _s(y_ini)))
+        return y_ini + alto
 
 
-def _insignias(L, datos):
+def _insignias(L, datos, x0, x1, y):
     ins = [i for i in (datos.get("insignias") or []) if i.get("tipo") in ("subio", "giro", "correlacion")]
     if not ins:
-        return
+        return y
     d = L.d
-    x, y = M + 22, L.y
-    texto(d, (x, y), "INSIGNIAS ACTIVAS", fuente("negra", 24), TEXTO_SEC)
-    y += 40
+    texto(d, (x0 + 4, y), "INSIGNIAS ACTIVAS", fuente("negra", 24), TEXTO_SEC)
+    y += 38
     nombres = {"subio": ("SUBIÓ POR ALT", ic_flecha_arriba), "giro": ("GIRO", ic_giro), "correlacion": ("CORRELACIÓN", ic_chincheta)}
     for i in ins:
         p = PALETA[i["tipo"]]
         nombre, icono = nombres[i["tipo"]]
         f = fuente("negra", 30)
-        w = ancho_txt(d, nombre, f) + 110
-        neon_rect(L.img, (x, y, x + w, y + 64), 32, p["neon"], grosor=3, brillo=10, relleno=p["fondo"])
+        w = ancho_txt(d, nombre, f) + 106
+        neon_rect(L.img, (x0, y, x0 + w, y + 64), 32, p["neon"], grosor=3, brillo=10, relleno=p["fondo"])
         d = L.d
-        icono(d, x + 24, y + 14, 36, p.get("acento", p["neon"]) if i["tipo"] == "subio" else p["neon"])
-        texto(d, (x + 74, y + 32), nombre, f, p["texto"], "lm")
+        icono(d, x0 + 22, y + 14, 36, p.get("acento", p["neon"]) if i["tipo"] == "subio" else p["neon"])
+        texto(d, (x0 + 70, y + 32), nombre, f, p["texto"], "lm")
         detalle = limpiar(i.get("detalle", "")).strip()
         if detalle.upper().startswith(nombre + ":"):
             detalle = detalle[len(nombre) + 1:].strip()
         detalle = detalle[:1].upper() + detalle[1:]
-        det = envolver(d, detalle, fuente("normal", 26), ANCHO - 2 * M - 44 - w - 26)
+        det = envolver(d, detalle, fuente("normal", 26), (x1 - x0) - w - 26)
         for k, l in enumerate(det[:3]):
-            texto(d, (x + w + 24, y + 6 + k * 32 + (16 if len(det) == 1 else 0)), l, fuente("normal", 26), p["sec"])
-        y += max(64, 32 * min(3, len(det)) + 8) + 18
-    L.y = y + 4
+            texto(d, (x0 + w + 22, y + 6 + k * 32 + (16 if len(det) == 1 else 0)), l, fuente("normal", 26), p["sec"])
+        y += max(64, 32 * min(3, len(det)) + 8) + 16
+    return y
 
 
 def renderizar(datos: dict) -> bytes:
-    """Devuelve la tarjeta PNG (bytes). La altura se ajusta sola al contenido."""
+    """Tarjeta PNG horizontal (bytes). Columna izquierda: bloques 1–9 · derecha: 10–14. La altura se ajusta sola."""
     nivel = datos.get("nivel") if datos.get("nivel") in NIVELES else "micro"
     p_nivel = PALETA[nivel]
     L = Lienzo()
     _encabezado(L, datos)
+    y_cols = L.y
+    izq0, izq1 = L.x0, L.x0 + COL_IZQ
+    der0, der1 = izq1 + GUTTER, L.x1
+
+    # ----- Columna izquierda: (1) a (9)
+    L.x0, L.x1 = izq0, izq1
     _barra_nivel(L, nivel, datos.get("rh_id", "#—"))          # (1)
     _banda_estado(L, datos)                                    # (2)
     _fila_fecha(L, datos)                                      # (3)
     _caja_partido(L, datos)                                    # (4)
     _caja_pick(L, datos, p_nivel)                              # (5)
     _caja_monto(L, datos)                                      # (6)
-    _panel_tecnico(L, datos, p_nivel)                          # (7)–(13)
-    _insignias(L, datos)                                       # (14)
-    alto = int(L.y + M + 10)
-    # Fondo oscuro futurista con degradado y borde exterior neón del nivel
+    pi = _Panel(izq0, izq1, p_nivel)
+    pi.bullet("Ejecución:", datos.get("ejecucion", ""))                       # (7)
+    pi.bullet("Probabilidades:", datos.get("probabilidades", ""))
+    pi.bullet("ROI real estimado:", datos.get("roi_txt", ""), p_nivel["neon"])
+    pi.bullet("Stake guía:", datos.get("stake_guia", ""))                     # (8)
+    pi.bullet("Stake calibrado:", datos.get("stake_calibrado", ""))
+    pi.bullet("Motivo:", datos.get("motivo", ""))                             # (9)
+    y_izq = pi.pegar(L, L.y)
+
+    # ----- Columna derecha: (10) a (14)
+    pd = _Panel(der0, der1, p_nivel)
+    alt = float(datos.get("alt_delta") or 0)
+    if alt > 0:                                                                # (10)
+        pd.seccion(lambda dd, xx, yy, ss: ic_triangulo(dd, xx + 4, yy + 2, ss - 4, VERDE),
+                   f"Alt-Line Pricing (Δ{alt:.2f} pts):",
+                   f"Hard Rock rezagado frente a la línea real (Kelly ajustado a {datos.get('alt_kelly', '0.70x')}).")
+        pd.separador()
+    bib = datos.get("biblioteca") or {}                                        # (11)
+    titulo_b = f"Biblioteca ({datos.get('liga', '')} + generales)" + (" dice NO:" if bib.get("dice_no") else ":")
+    pd.seccion(lambda dd, xx, yy, ss: ic_libros(dd, xx, yy, ss), titulo_b, bib.get("texto", ""),
+               ROJO if bib.get("dice_no") else "#FFFFFF")
+    pd.separador()
+    pd.seccion(lambda dd, xx, yy, ss: ic_diana(dd, xx, yy, ss, "#E84B5F"), "Capa A:", datos.get("capa_a") or "sin datos")  # (12)
+    for n in datos.get("notas") or []:
+        pd.separador()
+        pd.seccion(lambda dd, xx, yy, ss: dd.ellipse([_s(xx + 8), _s(yy + 8), _s(xx + 26), _s(yy + 26)], fill=hx(TEXTO_SEC)),
+                   "", n, color_c=TEXTO_SEC)
+    pd.y += 10
+    pd.llave2(datos.get("llave2") or {})                                       # (13)
+    y_der = pd.pegar(L, y_cols)
+    y_der = _insignias(L, datos, der0, der1, y_der + 20)                      # (14)
+
+    alto = int(max(y_izq, y_der) + M + 18)
     fondo = Image.new("RGBA", (_s(ANCHO), _s(alto)), hx(FONDO_TARJETA[0]))
     grad = ImageDraw.Draw(fondo)
     c0, c1 = hx(FONDO_TARJETA[0]), hx(FONDO_TARJETA[1])
@@ -740,7 +750,7 @@ def renderizar(datos: dict) -> bytes:
         t = yy / max(1, _s(alto))
         col = tuple(int(c0[k] + (c1[k] - c0[k]) * math.sin(t * math.pi)) for k in range(3)) + (255,)
         grad.rectangle([0, yy, _s(ANCHO), yy + 4], fill=col)
-    neon_rect(fondo, (M - 14, M - 14, ANCHO - M + 14, alto - M + 14), 34, p_nivel["neon"], grosor=4, brillo=22)
+    neon_rect(fondo, (M - 10, M - 10, ANCHO - M + 10, alto - M + 10), 32, p_nivel["neon"], grosor=4, brillo=18)
     fondo.alpha_composite(L.img.crop((0, 0, _s(ANCHO), _s(alto))))
     final = fondo.convert("RGB").resize((ANCHO, alto), Image.LANCZOS)
     buf = io.BytesIO()
@@ -749,12 +759,5 @@ def renderizar(datos: dict) -> bytes:
 
 
 def caption(datos: dict) -> str:
-    """Caption corto de 2 líneas (texto buscable en Telegram)."""
-    cos = datos.get("modo") == "COSECHA"
-    l1 = (f"{datos.get('rh_id', '')} · {datos.get('liga', '')} · {datos.get('seleccion', '')} @ "
-          f"{datos.get('cuota_am', '')} · ROI {datos.get('roi_corto', '')}")
-    if cos:
-        l2 = f"💵 COSECHA · Invertir ${float(datos.get('invertir_usd') or 0):,.2f} · {datos.get('partido', '')}"
-    else:
-        l2 = f"🔍 LABORATORIO · {datos.get('partido', '')}"
-    return f"{l1}\n{l2}"[:1000]
+    """Sin texto de pie (decisión de Sandy): la tarjeta llega sola; el ID y el estado van dentro de la imagen."""
+    return ""
