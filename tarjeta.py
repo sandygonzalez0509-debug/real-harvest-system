@@ -403,6 +403,15 @@ def ic_libros(d, x, y, s):
         d.line([_s(x + .12 * s), _s(yy + .13 * s), _s(x + .8 * s), _s(yy + .13 * s)], fill=hx("#FFFFFF", 160), width=_s(1.5))
 
 
+def ic_actualizar(d, x, y, s, c):
+    """Dos flechas en círculo: actualización de una señal ya registrada."""
+    w = _s(s * .1)
+    d.arc([_s(x + .08 * s), _s(y + .08 * s), _s(x + .92 * s), _s(y + .92 * s)], 200, 340, fill=hx(c), width=w)
+    d.arc([_s(x + .08 * s), _s(y + .08 * s), _s(x + .92 * s), _s(y + .92 * s)], 20, 160, fill=hx(c), width=w)
+    _poli(d, [(.78, .12), (.98, .3), (.72, .36)], x, y, s, c)
+    _poli(d, [(.22, .88), (.02, .7), (.28, .64)], x, y, s, c)
+
+
 def ic_logo(d, x, y, s):
     d.ellipse([_s(x), _s(y), _s(x + s), _s(y + s)], outline=hx(ORO), width=_s(s * .06))
     ic_trigo(d, x + .25 * s, y + .17 * s, s * .5, ORO)
@@ -461,7 +470,16 @@ def _banda_estado(L, datos):
     x0, x1, y0, alto = L.x0, L.x1, L.y, 82
     neon_rect(L.img, (x0, y0, x1, y0 + alto), 41, p["neon"], relleno=p["fondo"])
     d = L.d
-    if cos:
+    act = datos.get("actualizacion")
+    if act:
+        # V3.9.5: la señal ya quedó registrada en su primera tarjeta; esta solo informa el cambio
+        ic_actualizar(d, x0 + 30, y0 + 14, 54, p["texto"])
+        titulo = f"ACTUALIZACIÓN DE {act.get('id', '')} · YA REGISTRADA"
+        tam = 34
+        while tam > 22 and ancho_txt(d, titulo, fuente("negra", tam)) > (x1 - x0) - 130:
+            tam -= 2
+        texto(d, (x0 + 104, y0 + alto / 2), titulo, fuente("negra", tam), p["texto"], "lm")
+    elif cos:
         ic_estrella(d, x0 + 66, y0 + 12, 56, ORO)
         titulo = "COSECHA · DOBLE LLAVE" if datos.get("doble_llave") else "INVERSIÓN VALIDADA (COSECHA)"
         tam = 36
@@ -530,16 +548,20 @@ def _caja_pick(L, datos, p_nivel):
 
 
 def _caja_monto(L, datos):
-    cos = datos.get("modo") == "COSECHA"
+    cos = datos.get("modo") == "COSECHA" and not datos.get("actualizacion")
     p = PALETA["base"] if cos else PALETA["laboratorio"]
     x0, x1, y0, alto = L.x0, L.x1, L.y, 92
     neon_rect(L.img, (x0, y0, x1, y0 + alto), 22, p["neon"], grosor=3, brillo=10, relleno="#141A10" if cos else "#0D1F36")
     d = L.d
     ic_monedas(d, x0 + 26, y0 + 10, 62, ORO if cos else "#7FA8D8")
-    usd = float(datos.get("invertir_usd") or 0)
-    pct = float(datos.get("invertir_pct") or 0)
+    usd = float(datos.get("invertir_usd") or 0) if cos else 0.0
+    pct = float(datos.get("invertir_pct") or 0) if cos else 0.0
     monto = f"Invertir ${usd:,.2f}" + (f" · {pct:.2%}" if cos and pct else "")
-    estado = "COSECHA ACTIVA" if cos else (datos.get("estado_operativo") or "SOLO OBSERVACIÓN")
+    if datos.get("actualizacion"):
+        monto = "Invertir $0"
+        estado = "NO SUMES OTRA ENTRADA"
+    else:
+        estado = "COSECHA ACTIVA" if cos else (datos.get("estado_operativo") or "SOLO OBSERVACIÓN")
     disponible = (x1 - 22) - (x0 + 108)
     tam = 38
     while tam > 22:
@@ -711,6 +733,9 @@ def renderizar(datos: dict) -> bytes:
     _caja_pick(L, datos, p_nivel)                              # (5)
     _caja_monto(L, datos)                                      # (6)
     pi = _Panel(izq0, izq1, p_nivel)
+    act = datos.get("actualizacion")
+    if act:
+        pi.bullet("Qué cambió:", act.get("cambios") or "mejoró la señal", ORO)
     pi.bullet("Ejecución:", datos.get("ejecucion", ""))                       # (7)
     pi.bullet("Probabilidades:", datos.get("probabilidades", ""))
     pi.bullet("ROI real estimado:", datos.get("roi_txt", ""), p_nivel["neon"])
