@@ -1,4 +1,4 @@
-# Real Harvest Radar V3.9.3 ÉLITE + fuentes.py
+# Real Harvest Radar V3.9.5 ÉLITE + fuentes.py + tarjeta.py
 # Servidor web: http.server de Python (incluido, no necesita paquete)
 
 # Llave 1 (biblioteca) y Llave 2 / Capa B (búsqueda web con la API de respuestas)
@@ -13,8 +13,6 @@ beautifulsoup4>=4.12.0
 
 # Zona horaria de Miami (respaldo si el servidor no trae la base de zonas horarias)
 tzdata>=2024.1
-openai>=1.66
-pinecone>=5.0
-requests>=2.31
-beautifulsoup4>=4.12
+
+# tarjeta.py: tarjetas PNG de Telegram (Guía Maestra de Identidad Visual V1.0)
 Pillow>=10.1
