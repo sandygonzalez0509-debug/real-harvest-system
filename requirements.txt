@@ -13,3 +13,8 @@ beautifulsoup4>=4.12.0
 
 # Zona horaria de Miami (respaldo si el servidor no trae la base de zonas horarias)
 tzdata>=2024.1
+openai>=1.66
+pinecone>=5.0
+requests>=2.31
+beautifulsoup4>=4.12
+Pillow>=10.1
