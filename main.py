@@ -4425,15 +4425,25 @@ def _telegram_multipart(metodo: str, campos: dict, archivo_campo: str, contenido
     return None
 
 
+# V3.9.5: cómo llega la tarjeta a Telegram (variables opcionales en Render)
+#   TARJETA_FORMATO = foto (por defecto: imagen grande a todo color en el chat) · documento (archivo PNG sin compresión)
+#   TARJETA_RESPONDER = false (por defecto: sin la cita de la señal anterior encima de la tarjeta)
+TARJETA_FORMATO = os.getenv("TARJETA_FORMATO", "foto").strip().lower()
+TARJETA_RESPONDER = os.getenv("TARJETA_RESPONDER", "false").strip().lower() == "true"
+
+
 def send_photo_id(png: bytes, caption: str, reply_to=None):
-    """V3.9.5: envía la tarjeta PNG con sendPhoto y caption corto. Devuelve el message_id o None."""
+    """V3.9.5: envía la tarjeta limpia, con caption mínimo de una línea. Devuelve el message_id o None."""
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return None
-    campos = {"chat_id": TELEGRAM_CHAT_ID, "caption": caption[:1000], "parse_mode": "HTML"}
-    if reply_to:
+    campos = {"chat_id": TELEGRAM_CHAT_ID, "caption": caption[:200], "parse_mode": "HTML"}
+    if reply_to and TARJETA_RESPONDER:
         campos["reply_to_message_id"] = str(reply_to)
         campos["allow_sending_without_reply"] = "true"
-    res = _telegram_multipart("sendPhoto", campos, "photo", png)
+    if TARJETA_FORMATO == "documento":
+        res = _telegram_multipart("sendDocument", campos, "document", png)
+    else:
+        res = _telegram_multipart("sendPhoto", campos, "photo", png)
     return (res or {}).get("message_id")
 
 
@@ -4441,7 +4451,8 @@ def edit_photo(message_id, png: bytes, caption: str) -> bool:
     """V3.9.5: refresca la misma tarjeta con editMessageMedia (cuando llega la Llave 2)."""
     if not message_id or not TELEGRAM_BOT_TOKEN:
         return False
-    media = json.dumps({"type": "photo", "media": "attach://tarjeta", "caption": caption[:1000], "parse_mode": "HTML"},
+    tipo = "document" if TARJETA_FORMATO == "documento" else "photo"
+    media = json.dumps({"type": tipo, "media": "attach://tarjeta", "caption": caption[:200], "parse_mode": "HTML"},
                        ensure_ascii=False)
     res = _telegram_multipart("editMessageMedia", {"chat_id": TELEGRAM_CHAT_ID, "message_id": str(message_id),
                                                    "media": media}, "tarjeta", png)
