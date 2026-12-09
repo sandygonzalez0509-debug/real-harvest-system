@@ -533,7 +533,10 @@ def format_cycle_summary(cycle_hits: list, mode_label: str) -> str:
 
     return (
         f"📊 <b>RESUMEN DE ESCANEO [{mode_label}] ({total} {cuota_word} por la biblioteca)</b>\n"
-        f"• 💵 Cosecha: <b>{sum(1 for x in cycle_hits if x.get('cosecha'))}</b> | 🔍 Laboratorio: <b>{sum(1 for x in cycle_hits if not x.get('cosecha'))}</b>\n"
+        f"• 💵 Cosecha: <b>{sum(1 for x in cycle_hits if x.get('cosecha'))}</b> | 🔍 Laboratorio: "
+        f"<b>{sum(1 for x in cycle_hits if not x.get('cosecha') and not x.get('actualizacion'))}</b>"
+        + (f" | 🔁 Actualizaciones: <b>{sum(1 for x in cycle_hits if x.get('actualizacion'))}</b>"
+           if any(x.get('actualizacion') for x in cycle_hits) else "") + "\n"
         f"• Distribución: {dist_line}\n"
         f"• {best_icon} Máximo del ciclo: <b>{best['roi']:+.1%}</b> (Prob. estimada: <b>{best['p_ref']:.1%}</b>) en <b>{esc(best['juego'])}</b> ({esc(best['sport'])}) → {esc(best['pick'])} @ {best['cuota_am']}"
     )
@@ -1328,13 +1331,29 @@ def prune_memory(now_utc: datetime):
         EVENT_ALERTS.pop(eid, None)
 
 
+def cuota_americana(dec: float) -> int:
+    """Cuota decimal → americana entera (1.909 y 1.91 son las dos -110)."""
+    if dec >= 2.0:
+        return int(round((dec - 1.0) * 100))
+    return int(round(-100.0 / (dec - 1.0)))
+
+
+def mejora_real_de_cuota(dec_prev: float, dec_nueva: float) -> bool:
+    """V3.9.5: mejora solo si la cuota americana sube de verdad (-110 → -105, +140 → +150).
+    Las diferencias de redondeo (1.909 contra 1.91) no cuentan; -100 y +100 son el mismo precio."""
+    a0, a1 = cuota_americana(dec_prev), cuota_americana(dec_nueva)
+    if {a0, a1} == {-100, 100}:
+        return False
+    return a1 > a0
+
+
 def should_alert(sig: str, odds: float, roi: float) -> bool:
     prev = SENT_CACHE.get(sig)
     if prev is None:
         return True
-    if odds > prev["odds"] + 1e-6:
+    if mejora_real_de_cuota(prev["odds"], odds):
         return True
-    if roi >= prev["roi"] + REALERT_ROI_DELTA:
+    if roi >= prev["roi"] + REALERT_ROI_DELTA - 1e-9:
         return True
     if ALERT_TTL_SEC > 0 and (time.time() - prev["sent_ts"]) >= ALERT_TTL_SEC:
         return True
@@ -1685,6 +1704,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             sig = f"{ev['id']}|{mkey}|{o['name']}|{key_out[1]}|{target_key}"
             if not should_alert(sig, O, roi):
                 continue
+            envio_previo = dict(SENT_CACHE[sig]) if sig in SENT_CACHE else None
 
             if o.get("point") is not None:
                 linea_str = f" {o['point']:g}" if fam == "totals" else f" {o['point']:+g}"
@@ -1870,7 +1890,23 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
 
             # ---------- V3.9.3: alerta en 3 bloques (formato aprobado por Sandy) ----------
             seleccion_txt = f"{o['name']}{linea_str}" if fam != "h2h" else f"{o['name']} (ML)"
-            if etiqueta == ETQ_COSECHA:
+            cambios_txt = ""
+            if es_actualizacion:
+                partes_c = []
+                if envio_previo:
+                    am_prev = dec_a_am(float(envio_previo["odds"]))
+                    if am_prev != cuota_am:
+                        partes_c.append(f"cuota {am_prev} → {cuota_am}")
+                    if abs(roi - float(envio_previo["roi"])) >= 0.0005:
+                        partes_c.append(f"ROI {float(envio_previo['roi']):+.1%} → {roi:+.1%}")
+                if subio_alt and original is not None:
+                    partes_c.append(f"nivel {str(original['nivel'] or '').upper()} → {tier_code.upper()}")
+                cambios_txt = " · ".join(partes_c) or "mejoró la señal"
+            if es_actualizacion:
+                # V3.9.5: una actualización nunca pide otra inversión; la entrada ya quedó registrada en la original
+                linea_inv = (f"💵 <b>Invertir: $0 · no sumes otra entrada</b> · 🔁 ACTUALIZACIÓN DE "
+                             f"{id_visible(rh_id)} · YA REGISTRADA")
+            elif etiqueta == ETQ_COSECHA:
                 linea_inv = f"💵 <b>Invertir: {stake_tier_pct:.2%} (${stake_usd:,.2f})</b> · {VER_VALIDADA}"
             else:
                 linea_inv = f"💵 Invertir: $0 · {VER_MONITOREO} (solo observación)"
@@ -1882,8 +1918,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 linea_inv,
             ]
             if es_actualizacion:
-                arriba.append(f"🔁 Actualización de la señal {id_visible(rh_id)}: mejoró la cuota. "
-                              f"Si ya invertiste en la original, no sumes otra.")
+                arriba.append(f"🔁 Qué cambió: {esc(cambios_txt)}")
             ajustes_k = [f"{ALT_LINE_KELLY:.2f}x Alt-Line"] if alt_delta > 0 else []
             if source.startswith("Consenso"):
                 ajustes_k.append("0.5x consenso")
@@ -1946,13 +1981,21 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                                       + (", ya ajustado: " + ", ".join(ajustes_k) if ajustes_k else "") + ")",
                         "stake_calibrado": f"{kelly_cal:.2%} · monto con {modo_kelly} · {texto_confianza(conf_cal, n_vivo_cal)}"
                                            + (" · freno activo (½)" if freno_factor() < 1 else ""),
-                        "motivo": motivo_etq if etiqueta != ETQ_COSECHA else f"{motivo_etq} · vertical {grupo_de(sport, fam)} en Cosecha",
+                        "motivo": ((f"la entrada quedó registrada en la señal original {id_visible(rh_id)} (Cosecha); "
+                                    f"esta tarjeta solo informa el cambio" if etiqueta == ETQ_COSECHA else
+                                    f"{motivo_etq} · actualización de la señal original {id_visible(rh_id)}")
+                                   if es_actualizacion else
+                                   (motivo_etq if etiqueta != ETQ_COSECHA
+                                    else f"{motivo_etq} · vertical {grupo_de(sport, fam)} en Cosecha")),
                         "alt_delta": alt_delta, "alt_kelly": f"{ALT_LINE_KELLY:.2f}x",
                         "biblioteca": {"texto": biblioteca_no or resumen_lib, "dice_no": bool(biblioteca_no)},
                         "capa_a": (texto_capa_a(capa_a) or "").replace("🧭 Capa A: ", "") or "sin datos",
                         "notas": [re.sub("<[^>]+>", "", html.unescape(n)) for n in notas
                                   if not n.startswith("📐 Alt-Line") and not n.startswith("⬆️")],
                         "llave2": l2_inicial, "insignias": insignias,
+                        "actualizacion": ({"id": id_visible(rh_id), "cambios": cambios_txt,
+                                           "estado_original": "COSECHA" if etiqueta == ETQ_COSECHA else "LABORATORIO"}
+                                          if es_actualizacion else None),
                     }
                     png = TARJETA.renderizar(datos_tarjeta)
                     message_id = send_photo_id(png, esc(TARJETA.caption(datos_tarjeta)), reply_to=responder_a)
@@ -2053,7 +2096,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                     "roi": roi,
                     "tier_code": tier_code,
                     "is_alt": alt_delta > 0,
-                    "cosecha": etiqueta == ETQ_COSECHA,
+                    "cosecha": etiqueta == ETQ_COSECHA and not es_actualizacion,
+                    "actualizacion": es_actualizacion,
                 })
 
 
