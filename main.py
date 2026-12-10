@@ -64,12 +64,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from openai import OpenAI
 from pinecone import Pinecone
-try:
-    import tarjeta as TARJETA   # V3.9.5: tarjetas PNG con la Guía Maestra de Identidad Visual (tarjeta.py)
-except Exception as _e_tarjeta:
-    TARJETA = None
-    print(f"[TARJETA] no disponible: {type(_e_tarjeta).__name__}: {_e_tarjeta}")
-TARJETAS_ON = (os.getenv("TARJETAS", "true").lower() == "true")
+# V3.9.6: las alertas vuelven a ser mensajes de texto normales de Telegram (sin tarjetas PNG, sin tarjeta.py)
 try:
     import fuentes as FUENTES   # capa de datos $0 para la Llave 2 (fuentes.py)
 except Exception as _e_fuentes:
@@ -1888,7 +1883,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                     notas.append(f"🔄 Lado contrario en sombra: {esc(otro['name'])}{esc(l2)} @ {dec_a_am(O2)} "
                                  f"(ROI estimado {roi2:+.1%}) · se mide sin invertir.")
 
-            # ---------- V3.9.3: alerta en 3 bloques (formato aprobado por Sandy) ----------
+            # ---------- V3.9.6: alerta en texto normal, en el orden aprobado por Sandy (1 al 10) ----------
             seleccion_txt = f"{o['name']}{linea_str}" if fam != "h2h" else f"{o['name']} (ML)"
             cambios_txt = ""
             if es_actualizacion:
@@ -1902,109 +1897,83 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 if subio_alt and original is not None:
                     partes_c.append(f"nivel {str(original['nivel'] or '').upper()} → {tier_code.upper()}")
                 cambios_txt = " · ".join(partes_c) or "mejoró la señal"
+            estado_original = "💵 COSECHA" if etiqueta == ETQ_COSECHA else "🔍 LABORATORIO"
+            # 1. Nivel · ID · rango
+            linea_nivel = (f"<b>{NIVEL_CORTO.get(tier_code, tier_label)} · ID {id_visible(rh_id)} · "
+                           f"{RANGO_TXT.get(tier_code, '')}</b>").replace(" · </b>", "</b>")
+            # 2. Estado  ·  6. Monto a invertir · estado
             if es_actualizacion:
-                # V3.9.5: una actualización nunca pide otra inversión; la entrada ya quedó registrada en la original
-                linea_inv = (f"💵 <b>Invertir: $0 · no sumes otra entrada</b> · 🔁 ACTUALIZACIÓN DE "
-                             f"{id_visible(rh_id)} · YA REGISTRADA")
+                linea_estado = (f"🔁 <b>ACTUALIZACIÓN DE {id_visible(rh_id)} · YA REGISTRADA</b> "
+                                f"(señal original en {estado_original})")
+                linea_inv = "💵 <b>Invertir: $0 · NO SUMES OTRA ENTRADA</b>"
             elif etiqueta == ETQ_COSECHA:
-                linea_inv = f"💵 <b>Invertir: {stake_tier_pct:.2%} (${stake_usd:,.2f})</b> · {VER_VALIDADA}"
+                linea_estado = "💵 <b>COSECHA · INVERSIÓN VALIDADA</b>"
+                linea_inv = f"💵 <b>Invertir: ${stake_usd:,.2f} · {stake_tier_pct:.2%}</b> · COSECHA ACTIVA"
             else:
-                linea_inv = f"💵 Invertir: $0 · {VER_MONITOREO} (solo observación)"
-            arriba = [
-                f"🕒 <b>EMPIEZA: {hora_miami}</b>",
-                f"<b>{NIVEL_CORTO.get(tier_code, tier_label)} · ID {id_visible(rh_id)}</b>",
-                f"{icono_deporte(sport)} <b>{esc(liga_corta(sport))} · {esc(juego_str)}</b>",
-                f"🎯 <b>{esc(seleccion_txt)} @ {cuota_am}</b> en Hard Rock",
-                linea_inv,
+                linea_estado = "🔍 <b>LABORATORIO · EN MONITOREO</b>"
+                linea_inv = "💵 Invertir: $0.00 · SOLO OBSERVACIÓN"
+            bloque_1_6 = [
+                linea_nivel,                                                              # 1
+                linea_estado,                                                             # 2
+                f"🕒 <b>{hora_miami}</b>",                                                # 3
+                f"{icono_deporte(sport)} <b>{esc(liga_corta(sport))} · {esc(juego_str)}</b>",  # 4
+                f"🎯 <b>{esc(seleccion_txt)} @ {cuota_am}</b> en Hard Rock",              # 5
+                linea_inv,                                                                # 6
             ]
-            if es_actualizacion:
-                arriba.append(f"🔁 Qué cambió: {esc(cambios_txt)}")
+            # 7. Ejecución, probabilidades, ROI real, stake guía, stake calibrado y motivo
             ajustes_k = [f"{ALT_LINE_KELLY:.2f}x Alt-Line"] if alt_delta > 0 else []
             if source.startswith("Consenso"):
                 ajustes_k.append("0.5x consenso")
-            medio = [
-                f"• Ejecución: {esc(target_key)} · dec {O:.2f} · cuota vista hace {age_t}s",
-                f"• Probabilidades: p_imp HRB {p_imp:.1%} | p_ref {p_est:.1%} ({esc(source)}, {n_refs}) | "
+            if es_actualizacion:
+                motivo_txt = (f"la entrada quedó registrada en la señal original {id_visible(rh_id)} (Cosecha); "
+                              f"este mensaje solo informa el cambio" if etiqueta == ETQ_COSECHA else
+                              f"{motivo_etq} · actualización de la señal original {id_visible(rh_id)}")
+            elif etiqueta == ETQ_COSECHA:
+                motivo_txt = f"{motivo_etq} · vertical {grupo_de(sport, fam)} en Cosecha"
+            else:
+                motivo_txt = motivo_etq
+            bloque_7 = []
+            if es_actualizacion:
+                bloque_7.append(f"• <b>Qué cambió:</b> {esc(cambios_txt)}")
+            bloque_7 += [
+                f"• <b>Ejecución:</b> {esc(target_key)} · dec {O:.2f} · cuota vista hace {age_t}s",
+                f"• <b>Probabilidades:</b> p_imp HRB {p_imp:.1%} | p_ref {p_est:.1%} ({esc(source)}, {n_refs}) | "
                 f"p_req({roi_floor_eff:+.1%}) {p_req:.1%}",
-                f"• ROI real estimado: <b>{roi:+.1%}</b> ({ventaja_sobre_piso:+.1%} sobre el piso)",
-                f"• Stake guía (0.25x Kelly{', ya ajustado: ' + ', '.join(ajustes_k) if ajustes_k else ''}): "
-                f"{effective_stake_f:.2%} | calibrado {kelly_cal:.2%} · monto con {modo_kelly} · "
+                f"• <b>ROI real estimado:</b> {roi:+.1%} ({ventaja_sobre_piso:+.1%} sobre el piso)",
+                f"• <b>Stake guía:</b> {effective_stake_f:.2%} (0.25x Kelly"
+                + (", ya ajustado: " + ", ".join(ajustes_k) if ajustes_k else "") + ")",
+                f"• <b>Stake calibrado:</b> {kelly_cal:.2%} · monto con {modo_kelly} · "
                 f"{texto_confianza(conf_cal, n_vivo_cal)}" + (" · 🛑 freno activo (½)" if freno_factor() < 1 else ""),
             ]
-            if etiqueta != ETQ_COSECHA:
-                medio.append(f"• Motivo del laboratorio: {esc(motivo_etq)}")
-            if conflicto_txt:
-                medio.append(esc(conflicto_txt))
-            abajo = list(notas) + [nota_biblioteca]
+            if motivo_txt:
+                bloque_7.append(f"• <b>Motivo:</b> {esc(motivo_txt)}")
+            # 8. Alt-Line, Biblioteca, Capa A y lado contrario en sombra (las demás notas técnicas van con el Alt-Line)
+            notas_alt = [n for n in notas if n.startswith("📐")]
+            notas_sombra = [n for n in notas if n.startswith("🔄")]
+            notas_insignia = [n for n in notas if n.startswith("⬆️") or n.startswith("🔗")]
+            notas_otras = [n for n in notas if n not in notas_alt and n not in notas_sombra and n not in notas_insignia]
+            bloque_8 = notas_alt + notas_otras + [nota_biblioteca]
             if texto_capa_a(capa_a):
-                abajo.append(esc(texto_capa_a(capa_a)))
+                bloque_8.append(esc(texto_capa_a(capa_a)))
+            bloque_8 += notas_sombra
+            # 9. Llave 2 y el submercado a vigilar
             if usar_b:
-                abajo.append("🔑 Llave 2: analizando…")
-            msg = armar_mensaje(arriba, medio, abajo)
+                bloque_9 = ["🔑 Llave 2: analizando…"]
+            elif es_actualizacion:
+                bloque_9 = texto_llave2_guardada(sig)
+            else:
+                bloque_9 = ["🔑 <b>Llave 2:</b> no se consultó en esta señal (cupo diario de la Llave 2)."]
+            # 10. Insignias: Correlación, Giro, Subió por Alt
+            bloque_10 = []
+            if conflicto_txt:
+                bloque_10.append(esc(conflicto_txt))
+            bloque_10 += notas_insignia
+            if bloque_10:
+                bloque_10 = ["🏅 <b>Insignias activas</b>"] + bloque_10
+            msg = armar_mensaje_texto([bloque_1_6, bloque_7, bloque_8, bloque_9, bloque_10])
 
             responder_a = original["tg_msg_id"] if (original is not None and "tg_msg_id" in original.keys()) else None
-            # V3.9.5: tarjeta PNG (Guía Maestra V1.0) con caption corto; si algo falla, sale el texto de siempre
-            datos_tarjeta = None
-            message_id, es_foto = None, False
-            if TARJETAS_ON and TARJETA is not None:
-                try:
-                    insignias = []
-                    if subio_alt:
-                        insignias.append({"tipo": "subio", "detalle": f"De {float(original['roi_entrada'] or 0):+.1%} a "
-                                          f"{roi:+.1%} al mover la línea alternativa (Δ{alt_delta:.2f} pts)"})
-                    if conflicto_tipo == "GIRO":
-                        insignias.append({"tipo": "giro", "detalle": conflicto_txt})
-                    elif conflicto_tipo in ("CORRELACION", "CORRELACION_INFO"):
-                        insignias.append({"tipo": "correlacion", "detalle": conflicto_txt})
-                    if usar_b:
-                        l2_inicial = {"estado": "analizando"}
-                    elif es_actualizacion:
-                        l2_inicial = llave2_guardada(sig) or {"estado": "no_consultada",
-                                                              "motivo": "se mantiene la lectura de la señal original."}
-                    else:
-                        l2_inicial = {"estado": "no_consultada", "motivo": "no se consultó en esta señal (cupo diario de la Llave 2)."}
-                    datos_tarjeta = {
-                        "nivel": tier_code, "rh_id": id_visible(rh_id),
-                        "modo": "COSECHA" if etiqueta == ETQ_COSECHA else "LABORATORIO",
-                        "fecha": commence.astimezone(ET_TZ).strftime("%d/%m"),
-                        "hora": f"{int(commence.astimezone(ET_TZ).strftime('%I'))}:{commence.astimezone(ET_TZ):%M %p}",
-                        "liga": liga_corta(sport), "deporte": sport, "partido": juego_str,
-                        "seleccion": seleccion_txt, "cuota_am": cuota_am, "casa": "Hard Rock Bet",
-                        "invertir_usd": stake_usd if etiqueta == ETQ_COSECHA else 0.0,
-                        "invertir_pct": stake_tier_pct if etiqueta == ETQ_COSECHA else 0.0,
-                        "estado_operativo": "SOLO OBSERVACIÓN",
-                        "ejecucion": f"{target_key} · dec {O:.2f} · cuota vista hace {age_t}s",
-                        "probabilidades": f"p_imp HRB {p_imp:.1%} | p_ref {p_est:.1%} ({source}, {n_refs}) | "
-                                          f"p_req({roi_floor_eff:+.1%}) {p_req:.1%}",
-                        "roi_txt": f"{roi:+.1%} ({ventaja_sobre_piso:+.1%} sobre el piso)", "roi_corto": f"{roi:+.1%}",
-                        "stake_guia": f"{effective_stake_f:.2%} (0.25x Kelly"
-                                      + (", ya ajustado: " + ", ".join(ajustes_k) if ajustes_k else "") + ")",
-                        "stake_calibrado": f"{kelly_cal:.2%} · monto con {modo_kelly} · {texto_confianza(conf_cal, n_vivo_cal)}"
-                                           + (" · freno activo (½)" if freno_factor() < 1 else ""),
-                        "motivo": ((f"la entrada quedó registrada en la señal original {id_visible(rh_id)} (Cosecha); "
-                                    f"esta tarjeta solo informa el cambio" if etiqueta == ETQ_COSECHA else
-                                    f"{motivo_etq} · actualización de la señal original {id_visible(rh_id)}")
-                                   if es_actualizacion else
-                                   (motivo_etq if etiqueta != ETQ_COSECHA
-                                    else f"{motivo_etq} · vertical {grupo_de(sport, fam)} en Cosecha")),
-                        "alt_delta": alt_delta, "alt_kelly": f"{ALT_LINE_KELLY:.2f}x",
-                        "biblioteca": {"texto": biblioteca_no or resumen_lib, "dice_no": bool(biblioteca_no)},
-                        "capa_a": (texto_capa_a(capa_a) or "").replace("🧭 Capa A: ", "") or "sin datos",
-                        "notas": [re.sub("<[^>]+>", "", html.unescape(n)) for n in notas
-                                  if not n.startswith("📐 Alt-Line") and not n.startswith("⬆️")],
-                        "llave2": l2_inicial, "insignias": insignias,
-                        "actualizacion": ({"id": id_visible(rh_id), "cambios": cambios_txt,
-                                           "estado_original": "COSECHA" if etiqueta == ETQ_COSECHA else "LABORATORIO"}
-                                          if es_actualizacion else None),
-                    }
-                    png = TARJETA.renderizar(datos_tarjeta)
-                    message_id = send_photo_id(png, esc(TARJETA.caption(datos_tarjeta)), reply_to=responder_a)
-                    es_foto = bool(message_id)
-                except Exception as e:
-                    print(f"[TARJETA] render/envío: {type(e).__name__}: {e}")
-                    message_id = None
-            if not message_id:
-                message_id = send_telegram_id(msg, reply_to=responder_a)
+            message_id = send_telegram_id(msg, reply_to=responder_a)
             if not message_id and id_nuevo:
                 devolver_rh_id(rh_id)
             if message_id:
@@ -2077,8 +2046,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                         print(f"[V3.9.5] subió por alt: {type(e).__name__}: {e}")
                 if usar_b:
                     encolar_capa_b({"sig": sig, "rh_id": rh_id, "message_id": message_id, "msg": msg,
-                                    "es_foto": es_foto, "tarjeta": datos_tarjeta,
-                                    "linea_inv": linea_inv, "stake_tier_pct": stake_tier_pct if etiqueta == ETQ_COSECHA else 0.0,
+                                    "linea_inv": linea_inv, "linea_estado": linea_estado, "stake_tier_pct": stake_tier_pct if etiqueta == ETQ_COSECHA else 0.0,
                                     "validada": etiqueta == ETQ_COSECHA, "ritmo": capa_a.get("ritmo"),
                                     "juego": juego_str, "deporte": sport, "hora": hora_miami,
                                     "mercado": mkey.upper(), "seleccion": f"{o['name']}{linea_str}", "cuota": cuota_am,
@@ -4104,6 +4072,37 @@ def icono_deporte(sport: str) -> str:
     return ICONO_DEPORTE.get(sport.split("_")[0], "🎯")
 
 
+RANGO_TXT = {"micro": "2.5–3.4%", "base": "3.5–7.9%", "alto": "8–17.9%", "elite": "18%+"}
+
+
+def armar_mensaje_texto(bloques: list) -> str:
+    """V3.9.6: bloques 1-6 · 7 · 8 · 9 · 10 separados por un renglón en blanco. Si pasa el límite de Telegram,
+    quita líneas enteras del bloque 8 (técnico) — nunca toca la ejecución, la Llave 2 ni las insignias."""
+    bloques = [list(b) for b in bloques]
+    while True:
+        msg = "\n\n".join("\n".join(b) for b in bloques if b)
+        if len(msg) <= TG_MAX or len(bloques[2]) <= 1:
+            return msg[:TG_MAX]
+        bloques[2].pop(0 if len(bloques[2]) > 2 else -1)
+
+
+def texto_llave2_guardada(sig: str) -> list:
+    """V3.9.6: una actualización muestra en texto la Llave 2 que ya tenía la señal original."""
+    l2 = llave2_guardada(sig)
+    if not l2:
+        return ["🔑 <b>Llave 2:</b> se mantiene la lectura de la señal original."]
+    icono = {"CONFIRMA": "✅", "NEUTRAL": "➖", "CONTRADICE": "⛔", "SIN COBERTURA": "⬜"}.get(l2["veredicto"], "➖")
+    L = [f"🔑 <b>LLAVE 2 · {icono} {esc(str(l2['veredicto']))}</b> (confianza {esc(str(l2['confianza']))}) · "
+         f"se mantiene la lectura de la señal original"]
+    if l2.get("resumen"):
+        L.append(f"• {esc(str(l2['resumen'])[:400])}")
+    L.append(f"• Variables: {l2['n_fuente']} con fuente (a favor {l2['a_favor']} · en contra {l2['en_contra']} · "
+             f"neutrales {l2['neutrales']})")
+    if l2.get("submercado"):
+        L.append(f"• Submercado a vigilar: {esc(str(l2['submercado']))}")
+    return L
+
+
 def armar_mensaje(arriba: list, medio: list, abajo: list) -> str:
     """Bloques separados solo por un renglón en blanco. Si pasa el límite de Telegram, quita líneas
     enteras del final del bloque de abajo (nunca corta una etiqueta HTML ni el bloque de ejecución)."""
@@ -4430,79 +4429,6 @@ def send_telegram_id(message: str, reply_to=None):
     return None
 
 
-def _multipart(campos: dict, archivo_campo: str, nombre: str, contenido: bytes, tipo: str):
-    boundary = f"----rh{random.randint(10 ** 9, 10 ** 10)}"
-    partes = []
-    for k, v in campos.items():
-        partes.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode("utf-8"))
-    partes.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{archivo_campo}\"; filename=\"{nombre}\"\r\n"
-                  f"Content-Type: {tipo}\r\n\r\n".encode("utf-8") + contenido + b"\r\n")
-    partes.append(f"--{boundary}--\r\n".encode("utf-8"))
-    return b"".join(partes), f"multipart/form-data; boundary={boundary}"
-
-
-def _telegram_multipart(metodo: str, campos: dict, archivo_campo: str, contenido: bytes):
-    cuerpo, ctype = _multipart(campos, archivo_campo, "tarjeta.png", contenido, "image/png")
-    for intento in range(3):
-        try:
-            req = urllib.request.Request(f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/{metodo}", data=cuerpo,
-                                         method="POST", headers={"Content-Type": ctype})
-            with urllib.request.urlopen(req, timeout=60) as r:
-                resp = json.loads(r.read().decode("utf-8"))
-            if resp.get("ok"):
-                time.sleep(0.35)
-                return resp.get("result")
-            print(f"[TARJETA] {metodo}: {str(resp)[:200]}")
-            return None
-        except urllib.error.HTTPError as e:
-            if e.code == 429:
-                time.sleep(5)
-                continue
-            try:
-                print(f"[TARJETA] {metodo} HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:200]}")
-            except Exception:
-                print(f"[TARJETA] {metodo} HTTP {e.code}")
-            return None
-        except Exception as e:
-            print(f"[TARJETA] {metodo}: {type(e).__name__}")
-            time.sleep(2)
-    return None
-
-
-# V3.9.5: cómo llega la tarjeta a Telegram (variables opcionales en Render)
-#   TARJETA_FORMATO = foto (por defecto: imagen grande a todo color en el chat) · documento (archivo PNG sin compresión)
-#   TARJETA_RESPONDER = false (por defecto: sin la cita de la señal anterior encima de la tarjeta)
-TARJETA_FORMATO = os.getenv("TARJETA_FORMATO", "foto").strip().lower()
-TARJETA_RESPONDER = os.getenv("TARJETA_RESPONDER", "false").strip().lower() == "true"
-
-
-def send_photo_id(png: bytes, caption: str, reply_to=None):
-    """V3.9.5: envía la tarjeta limpia, con caption mínimo de una línea. Devuelve el message_id o None."""
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        return None
-    campos = {"chat_id": TELEGRAM_CHAT_ID, "caption": caption[:200], "parse_mode": "HTML"}
-    if reply_to and TARJETA_RESPONDER:
-        campos["reply_to_message_id"] = str(reply_to)
-        campos["allow_sending_without_reply"] = "true"
-    if TARJETA_FORMATO == "documento":
-        res = _telegram_multipart("sendDocument", campos, "document", png)
-    else:
-        res = _telegram_multipart("sendPhoto", campos, "photo", png)
-    return (res or {}).get("message_id")
-
-
-def edit_photo(message_id, png: bytes, caption: str) -> bool:
-    """V3.9.5: refresca la misma tarjeta con editMessageMedia (cuando llega la Llave 2)."""
-    if not message_id or not TELEGRAM_BOT_TOKEN:
-        return False
-    tipo = "document" if TARJETA_FORMATO == "documento" else "photo"
-    media = json.dumps({"type": tipo, "media": "attach://tarjeta", "caption": caption[:200], "parse_mode": "HTML"},
-                       ensure_ascii=False)
-    res = _telegram_multipart("editMessageMedia", {"chat_id": TELEGRAM_CHAT_ID, "message_id": str(message_id),
-                                                   "media": media}, "tarjeta", png)
-    return bool(res)
-
-
 def llave2_guardada(sig: str):
     """Para las actualizaciones: la tarjeta nueva muestra la Llave 2 que ya tenía la señal original."""
     try:
@@ -4766,10 +4692,12 @@ def procesar_job_b(job: dict):
         lineas.append(f"• ⚠️ Auditor {esc(busqueda)}: veredicto con poca información.")
     base = job["msg"]
     if bajada and job.get("_bajo_a_lab") and job.get("linea_inv"):
-        base = base.replace(job["linea_inv"], "💵 Invertir: $0 · 🔍 LABORATORIO · ⛔ <b>la Llave 2 encontró contexto fuerte "
-                                              "en contra: esta señal ya no es para invertir</b>", 1)
-    if doble:
-        base = base.replace(VER_VALIDADA, ETQ_DOBLE, 1)
+        base = base.replace(job["linea_inv"], "💵 <b>Invertir: $0.00 · LLAVE 2 EN CONTRA</b> · ⛔ esta señal ya no "
+                                              "es para invertir", 1)
+        if job.get("linea_estado"):
+            base = base.replace(job["linea_estado"], "🔍 <b>LABORATORIO · EN MONITOREO</b> (bajó de 💵 por la Llave 2)", 1)
+    if doble and job.get("linea_estado"):
+        base = base.replace(job["linea_estado"], f"💵💵 <b>{ETQ_DOBLE.replace('💵💵 ', '')} · INVERSIÓN VALIDADA</b>", 1)
     while True:
         nuevo = base.replace("🔑 Llave 2: analizando…", "\n".join(lineas))
         if len(nuevo) <= TG_MAX or len(lineas) <= 2:
@@ -4777,27 +4705,7 @@ def procesar_job_b(job: dict):
         lineas.pop(-2)          # V3.9.3: quita líneas enteras de la Llave 2 en vez de cortar el mensaje
     if len(nuevo) > TG_MAX:
         nuevo = base.replace("🔑 Llave 2: analizando…", lineas[0])
-    editado = False
-    if job.get("es_foto") and job.get("tarjeta") and TARJETA is not None:
-        try:
-            t = dict(job["tarjeta"])
-            t["llave2"] = {
-                "estado": "listo", "veredicto": ver, "confianza": conf, "n_fuente": n_fuente, "a_favor": a_favor,
-                "en_contra": en_contra, "neutrales": neutras, "resumen": str(datos.get("resumen") or ""),
-                "hallazgos": [("🟢 " if val == "a favor" else "🔴 ") + f"{k.replace('_', ' ')}: {d.get('dato') or val}"
-                              for k, val, d in confirmadas[:6]],
-                "submercado": sub,
-            }
-            if doble:
-                t["doble_llave"] = True
-            if bajada and job.get("_bajo_a_lab"):
-                t.update(modo="LABORATORIO", invertir_usd=0.0, invertir_pct=0.0, estado_operativo="LLAVE 2 EN CONTRA",
-                         motivo="Llave 2 contradice con confianza alta: esta señal ya no es para invertir")
-            editado = edit_photo(job.get("message_id"), TARJETA.renderizar(t), esc(TARJETA.caption(t)))
-        except Exception as e:
-            print(f"[TARJETA] Llave 2: {type(e).__name__}: {e}")
-    elif not job.get("es_foto"):
-        editado = edit_telegram(job.get("message_id"), nuevo)
+    editado = edit_telegram(job.get("message_id"), nuevo)
     if not editado:
         send_telegram_id(f"🔑 <b>Llave 2 de la señal {id_visible(job['rh_id'])}</b> · {esc(job['juego'])}\n"
                          + "\n".join(lineas), reply_to=job.get("message_id"))
@@ -4944,9 +4852,6 @@ def diagnostico_fuentes() -> str:
     except Exception as e:
         L.append(f"⚠️ <b>Open-Meteo</b>: {type(e).__name__}")
     L.append(f"{'✅' if F.APIFY_ACTIVO else '⏸️'} <b>Apify</b>: {'activo' if F.APIFY_ACTIVO else 'apagado (fase 2)'}")
-    if TARJETA is not None:
-        est = getattr(TARJETA, "ESTADO_FUENTES", {})
-        L.append(f"{'✅' if est.get('listas') else '⏳'} <b>Tarjetas</b>: {esc(est.get('detalle', 'sin revisar'))}")
 
     # Cómo le está yendo a la Llave 2 con datos reales
     try:
@@ -5377,14 +5282,14 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.9.5 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V3.9.6 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"Bankroll: <b>${bankroll_actual():,.2f}</b> (inicio ${BANKROLL_USD:,.2f}) · Micro {TIER_STAKE_PCT['micro']:.1%} · Base {TIER_STAKE_PCT['base']:.1%} · Alto/Élite {TIER_STAKE_PCT['alto']:.1%} · tope {MAX_EVENT_PCT:.0%} por partido\n"
         f"💵 Cosecha: 2.5%–4.9% · 5%+ → 🔍 con lado contrario en sombra · ML menor de +150 · sin spreads underdog ni de {SPREAD_MAX_COSECHA:g}+ · tope firme {MAX_EVENT_PCT:.0%} por partido (solo dinero real)\n"
         f"Alertas: 5 líneas para ejecutar + ID consecutivo (las actualizaciones responden a la señal original) · CSV con CLV cada noche · Kelly guía hasta {CAL_VIVO_MIN} cierres en vivo por grupo, luego mezcla por confianza (inversión mínima ${MIN_INVERSION_USD:,.2f}) · freno {FRENO_DD:.0%}\n"
         f"Cierre {CIERRE_HOUR_ET}:00 AM · Voz y reporte {REPORT_HOUR_ET}:00 AM ET · /voz /reporte /export /aprobar /importar\n"
         f"Biblioteca: {PINECONE_NAMESPACE} · lectura enfocada por deporte {RAG_MIN}-{RAG_MAX} · regla spreads +{SPREAD_GRANDE:g} sin Pinnacle → 🔍\n"
         f"🎯 Cierre: citas {CITA_MIN_1} y {CITA_MIN_2} min antes · CLV real vs Pinnacle/consenso sin margen\n"
-        f"🖼️ Tarjetas PNG (Guía Maestra V1.0): <b>{'ON' if (TARJETAS_ON and TARJETA is not None) else 'OFF (texto)'}</b>\n"
+        f"🧾 Alertas: <b>texto normal</b> en orden 1-10 (nivel · estado · hora · partido · mercado · monto · ejecución · técnico · Llave 2 · insignias)\n"
         f"🧩 fuentes.py: <b>{'ON' if FUENTES is not None else 'OFF'}</b> · la Llave 2 recibe datos directos y busca solo lo que falta · sin datos → SIN COBERTURA\n"
         f"🔑 Doble Llave: Capa A (ESPN) + Capa B ({CAPA_B_MODEL} + biblioteca rh-libros-v2 + búsqueda web, máx {CAPA_B_MAX_DIA}/día) → 💵💵 · "
         f"alternativas NCAAB ≤ {ALT_MAX_COSECHA:g} pts → 💵 (tope Micro)\n"
