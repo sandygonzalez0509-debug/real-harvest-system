@@ -1912,12 +1912,17 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             else:
                 linea_estado = "🔍 <b>LABORATORIO · EN MONITOREO</b>"
                 linea_inv = "💵 Invertir: $0.00 · SOLO OBSERVACIÓN"
+            # V3.9.7: línea 5 con el mercado en mayúsculas al inicio (SPREAD · TOTALS · MONEYLINE)
+            etiqueta_mercado = {"spreads": "SPREAD", "totals": "TOTALS", "h2h": "MONEYLINE"}.get(fam, mkey.upper())
+            if is_period:
+                etiqueta_mercado = mkey.upper()
+            seleccion_linea5 = o["name"] if fam == "h2h" else seleccion_txt
             bloque_1_6 = [
                 linea_nivel,                                                              # 1
                 linea_estado,                                                             # 2
                 f"🕒 <b>{hora_miami}</b>",                                                # 3
                 f"{icono_deporte(sport)} <b>{esc(liga_corta(sport))} · {esc(juego_str)}</b>",  # 4
-                f"🎯 <b>{esc(seleccion_txt)} @ {cuota_am}</b> en Hard Rock",              # 5
+                f"🎯 <b>{etiqueta_mercado} · {esc(seleccion_linea5)} @ {cuota_am}</b> en Hard Rock",  # 5
                 linea_inv,                                                                # 6
             ]
             # 7. Ejecución, probabilidades, ROI real, stake guía, stake calibrado y motivo
@@ -5282,7 +5287,7 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.9.6 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V3.9.7 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"Bankroll: <b>${bankroll_actual():,.2f}</b> (inicio ${BANKROLL_USD:,.2f}) · Micro {TIER_STAKE_PCT['micro']:.1%} · Base {TIER_STAKE_PCT['base']:.1%} · Alto/Élite {TIER_STAKE_PCT['alto']:.1%} · tope {MAX_EVENT_PCT:.0%} por partido\n"
         f"💵 Cosecha: 2.5%–4.9% · 5%+ → 🔍 con lado contrario en sombra · ML menor de +150 · sin spreads underdog ni de {SPREAD_MAX_COSECHA:g}+ · tope firme {MAX_EVENT_PCT:.0%} por partido (solo dinero real)\n"
         f"Alertas: 5 líneas para ejecutar + ID consecutivo (las actualizaciones responden a la señal original) · CSV con CLV cada noche · Kelly guía hasta {CAL_VIVO_MIN} cierres en vivo por grupo, luego mezcla por confianza (inversión mínima ${MIN_INVERSION_USD:,.2f}) · freno {FRENO_DD:.0%}\n"
