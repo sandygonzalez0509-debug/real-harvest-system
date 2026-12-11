@@ -1,4 +1,7 @@
 """
+V3.9.9.1 (11 dic 2026) — auditoría de RAM (ideas de Sandy): gc.collect() al cierre de cada ciclo · topes fijos a los
+cachés en memoria (todo lo acumulado vive en /var/data/v2) · las respuestas grandes de The Odds API se sueltan apenas
+se procesan · "RAM: XX MB" junto a "Capa B: X/150" en cada ciclo del log · arranque solo con la Regla Maestra 5 de 7.
 Real Harvest Radar V3.9.9 ÉLITE (11 dic 2026) — 6 módulos aditivos (ideas de Sandy), núcleo V3.9.8 intacto:
 1) 🏛️ Pilares Base: NCAAB|TOTALS y NCAAB|H2H siempre en 💵 (nunca bajan por varianza corta) · ⚖️ Regla Maestra para
    todo lo demás: sube a 💵 con 5 de 7 (ROI y CLV positivos), baja al disco con 2 fallos seguidos; corre al liquidar,
@@ -72,6 +75,7 @@ import html
 import gzip
 import random
 import signal
+import gc
 import sqlite3
 import threading
 import statistics
@@ -192,6 +196,12 @@ except Exception as e:
     print(f"Error inicializando Pinecone: {type(e).__name__}: {e}")
 
 AUDIT_CACHE = {}
+# V3.9.9.1 · topes fijos de memoria (lo acumulado vive en /var/data/v2, no en RAM)
+AUDIT_CACHE_MAX = int(os.getenv("AUDIT_CACHE_MAX", "400"))
+RAG_SCORES_MAX = int(os.getenv("RAG_SCORES_MAX", "200"))
+LAST_P_HORAS = float(os.getenv("LAST_P_HORAS", "30"))
+LAST_P_MAX = int(os.getenv("LAST_P_MAX", "6000"))
+MAPA_EQ_MAX = int(os.getenv("MAPA_EQ_MAX", "1500"))
 
 # V3.8: lectura inteligente (idea de Sandy: "que lea lo necesario")
 RAG_BUSCAR = int(os.getenv("RAG_BUSCAR", "15"))
@@ -290,7 +300,9 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
         try:
             _sc = [float(getattr(m_, "score", 0) or 0) for m_ in elegidos]
             if _sc:
-                RAG_SCORES.setdefault(str(alerta.get("deporte")), []).append(max(_sc))
+                _lista = RAG_SCORES.setdefault(str(alerta.get("deporte")), [])
+                _lista.append(max(_sc))
+                del _lista[:-RAG_SCORES_MAX]          # V3.9.9.1: solo los últimos puntajes viven en RAM
         except Exception:
             pass
         libros = []
@@ -357,6 +369,8 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
             "libros": libros,
         }
         AUDIT_CACHE[cache_key] = result
+        if len(AUDIT_CACHE) > AUDIT_CACHE_MAX:
+            _recortar_dict(AUDIT_CACHE, AUDIT_CACHE_MAX)
         return result
     except Exception as e:
         print(f"Fallo auditoría RAG: {type(e).__name__}: {e}")
@@ -488,7 +502,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V3.9.9-ELITE",
+    "version": "V3.9.9.1-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -3302,6 +3316,7 @@ def liquidar_resultados(force: bool = False) -> int:
                     v36_exec("UPDATE sombra SET resultado = ?, neto_u = ?, settled_utc = ? WHERE sig = ?",
                              (res, round(neto_u, 3), ahora, r["sig"]))
                 cerradas += 1
+            data = evs = None                 # V3.9.9.1: suelta la respuesta de /scores apenas se procesa
         if cerradas:
             print(f"[LIQUIDACIÓN] {cerradas} señales cerradas (incluye sombra).")
             CAL_CACHE["ts"] = -1e9
@@ -4139,6 +4154,7 @@ def procesar_citas(now_utc: datetime | None = None) -> int:
             else:
                 v36_exec("UPDATE citas_cierre SET estado = 'sin_cierre', nota = ?, hecho_utc = ? WHERE sig = ? AND tipo = ?",
                          ("sin Pinnacle ni consenso confiable al cierre", ahora, r["sig"], r["tipo"]))
+        data = evs = None                     # V3.9.9.1: suelta la respuesta de las citas apenas se procesa
     if hechas:
         try:
             fila = v36_rows("SELECT COUNT(*) AS n, AVG(clv_pct) AS a FROM signals WHERE clv_pct IS NOT NULL")[0]
@@ -4535,6 +4551,8 @@ def _equipo_espn(nombre: str):
         if rr > ratio:
             mejor, ratio = e, rr
     _MAPA_EQ[nombre] = mejor if ratio >= 0.7 else None
+    if len(_MAPA_EQ) > MAPA_EQ_MAX:
+        _recortar_dict(_MAPA_EQ, MAPA_EQ_MAX)
     return _MAPA_EQ[nombre]
 
 
@@ -6253,6 +6271,7 @@ def run_cycle(quota_alerted: dict) -> int:
                     scan_event(sport, ev, now_after, cycle_hits)
                 except Exception as ev_err:
                     STATE["last_error"] = f"{sport}/ev: {type(ev_err).__name__}: {ev_err}"
+            events = ev = None                # V3.9.9.1: suelta la respuesta de /odds del deporte antes del siguiente
 
             if SMART_SCHEDULING:
                 if mode_label == "TURBO" and hrs_to_next <= TURBO_HORIZON_H:
@@ -6307,9 +6326,62 @@ def run_cycle(quota_alerted: dict) -> int:
         f"CLV cerrados: {STATE['clv_captured']} (Prom: {STATE['clv_avg_pct']:+.2f}%) | "
         f"Casi: {STATE['near_misses']} | Viejas: {STATE['stale_rejected']} | Desfase: {STATE['skew_rejected']} | "
         f"Dispersión: {STATE['dispersion_rejected']} | Mismo mercado: {STATE['same_market_blocked']} | Saltados gratis: {STATE['sports_skipped_free']} | "
-        f"Capa B: {capa_b_usadas_hoy()}/{CAPA_B_MAX_DIA}"
+        f"Capa B: {capa_b_usadas_hoy()}/{CAPA_B_MAX_DIA} | RAM: {ram_mb()} MB"
     )
+    limpieza_ram()                            # V3.9.9.1: topes fijos + gc.collect() al cierre de cada ciclo
     return wait
+
+
+# ---------------- V3.9.9.1: memoria estable 24/7 ----------------
+
+def _recortar_dict(d: dict, maximo: int):
+    """Quita las entradas más viejas (orden de llegada) hasta dejar el dict en su tope."""
+    sobran = len(d) - maximo
+    if sobran > 0:
+        for k in list(d.keys())[:sobran]:
+            d.pop(k, None)
+
+
+def ram_mb() -> int:
+    """Memoria real que usa el proceso ahora (RSS), leída del sistema; sin librerías extra."""
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as fh:
+            for linea in fh:
+                if linea.startswith("VmRSS:"):
+                    return int(int(linea.split()[1]) / 1024)
+    except Exception:
+        pass
+    try:
+        import resource
+        return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
+    except Exception:
+        return -1
+
+
+def limpieza_ram():
+    """Al cierre de cada ciclo: fotos de línea viejas fuera, cachés en su tope, deportes fuera de la lista fuera
+    y gc.collect(). Nada de esto toca /var/data/v2: el disco sigue guardando todo."""
+    try:
+        limite = time.time() - LAST_P_HORAS * 3600
+        for clave in [k for k, v in LAST_P.items() if v[2] < limite]:
+            LAST_P.pop(clave, None)
+            LAST_DP.pop(clave, None)
+        if len(LAST_P) > LAST_P_MAX:
+            for clave in sorted(LAST_P, key=lambda k: LAST_P[k][2])[:len(LAST_P) - LAST_P_MAX]:
+                LAST_P.pop(clave, None)
+                LAST_DP.pop(clave, None)
+        for clave in [k for k in LAST_DP if k not in LAST_P]:
+            LAST_DP.pop(clave, None)
+        _recortar_dict(AUDIT_CACHE, AUDIT_CACHE_MAX)
+        _recortar_dict(_MAPA_EQ, MAPA_EQ_MAX)
+        for dep in list(RAG_SCORES):
+            del RAG_SCORES[dep][:-RAG_SCORES_MAX]
+        for dep in [k for k in EVENT_CACHE if k not in SPORTS]:
+            EVENT_CACHE.pop(dep, None)
+        prune_memory(datetime.now(timezone.utc))
+    except Exception as e:
+        print(f"[RAM] limpieza: {type(e).__name__}: {e}")
+    gc.collect()
 
 
 def monitored_wait(seconds: int):
@@ -6352,7 +6424,7 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.9.9 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V3.9.9.1 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES))} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
         f"(sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallos) · /regla\n"
         f"💰 Motor de Capital: Kelly del núcleo × cuota · {texto_escudo()} · ${PISO_PLANO_USD:,.2f} plano MICRO con Kelly ≥ "
@@ -6366,9 +6438,6 @@ def scanner_loop():
         f"Cierre {CIERRE_HOUR_ET}:00 AM · Voz y reporte {REPORT_HOUR_ET}:00 AM ET · /voz /reporte /export /aprobar /importar\n"
         f"Biblioteca: {PINECONE_NAMESPACE} · lectura enfocada por deporte {RAG_MIN}-{RAG_MAX} · regla spreads +{SPREAD_GRANDE:g} sin Pinnacle → 🔍\n"
         f"🎯 Cierre: citas {CITA_MIN_1} y {CITA_MIN_2} min antes · CLV real vs Pinnacle/consenso sin margen\n"
-        f"🗺️ Mapa vivo: <b>{'ON' if MAPA_VIVO_ON else 'OFF'}</b> · sube a 💵 con {MV_PROMO_N}+ cerradas, ROI y CLV positivos y "
-        f"{MV_PROMO_GANA_CIERRE:.0%}+ ganando al cierre · vuelve a 🔍 si sus últimas {MV_BAJA_N} dan ROI y CLV negativos · "
-        f"/promover y /laboratorio mandan · /auto la devuelve\n"
         f"📏 Pisos dinámicos: <b>{'ON' if PISOS_AUTO_ON else 'OFF'}</b> · un paso por noche en el cierre · piso duro {PISO_DURO:.1%}\n"
         f"🧭 Capa E (¿Quién gana y quién pierde?): <b>{('FILTRO OFICIAL' if capa_e_activa() else 'MIDIENDO') if CAPA_E_ON else 'OFF'}</b>"
         f" · dentro de la Llave 2 · se vuelve filtro con {CAPA_E_N}+ cerradas a favor · /capae\n"
