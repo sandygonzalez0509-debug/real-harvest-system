@@ -1,4 +1,18 @@
 """
+Real Harvest Radar V3.9.9 ÉLITE (11 dic 2026) — 6 módulos aditivos (ideas de Sandy), núcleo V3.9.8 intacto:
+1) 🏛️ Pilares Base: NCAAB|TOTALS y NCAAB|H2H siempre en 💵 (nunca bajan por varianza corta) · ⚖️ Regla Maestra para
+   todo lo demás: sube a 💵 con 5 de 7 (ROI y CLV positivos), baja al disco con 2 fallos seguidos; corre al liquidar,
+   en el cierre de las 4 AM y al arrancar (retroactiva sobre /var/data/v2). NCAAB|SPREADS madura en 🔍.
+2) 🎯 Combinadas (Sinergia Interna y Sinergia Cruzada, 2 o 3 piezas, pago libre) incubando en silencio en el disco.
+3) 💰 Motor de Capital: el ROI y el Kelly del núcleo mandan · ajuste por cuota · Escudo de Ganancias con pico máximo
+   (techo 1% → 2.5% → 5%, se contrae ante fallos o 5% de retroceso) · piso $1.00 plano MICRO cuando Kelly ≥ $0.50.
+4) NCAAB|H2H por calidad de precio en todo su rango (incluido 5%+ con fuente afilada y cuota fresca) · Llave 2
+   "confianza alta" solo con 2+ variables a favor con fuente ligadas al mercado, 0 en contra y 40%+ de cobertura.
+5) 🌊 Canalizador de Flujo Puro (movimientos afilados que Hard Rock no ha seguido) en incubación silenciosa ·
+   escaneo cada 8 min en horas pico y en las ventanas previas al partido.
+6) Reconexión silenciosa de comandos (Errno 104) · Capa B X/150 en el log · CLV operativo y CLV sombras separados ·
+   un solo ROI por señal · "Dónde enfocar capital" por muestra · progreso 5 de 7 y 30 por vertical · fecha de cierre
+   corregida · el auditor cierra con una acción concreta.
 Real Harvest Radar V3.9.8 ÉLITE (9 dic 2026) — el ecosistema aprende solo (ideas de Sandy): 🗺️ mapa de madurez vivo
 en /var/data/v2 (sube a 💵 con 30+ cerradas, ROI y CLV positivos y 55%+ ganando al cierre; vuelve a 🔍 si sus últimas
 20 dan ROI y CLV negativos; /promover y /laboratorio de Sandy siempre mandan) · 📏 pisos dinámicos (un paso por noche,
@@ -87,7 +101,7 @@ except Exception as _e_fuentes:
 MADUREZ = {
     # NCAAB: la vertical con más muestra en vivo (análisis del Registro 30 nov – 8 dic)
     "NCAAB|TOTALS": "COSECHA",
-    "NCAAB|SPREADS": "COSECHA",
+    "NCAAB|SPREADS": "LABORATORIO",   # V3.9.9: madura en 🔍 hasta cumplir la Regla Maestra (5 de 7)
     "NCAAB|H2H": "COSECHA",
     # El resto sigue en laboratorio hasta confirmar con resultados y CLV
     "NBA|TOTALS": "LABORATORIO", "NBA|SPREADS": "LABORATORIO", "NBA|H2H": "LABORATORIO",
@@ -116,6 +130,35 @@ CAPA_E_MARGEN = float(os.getenv("CAPA_E_MARGEN", "0.03"))            # como filt
 # V3.9.8 (regla 1 de Sandy): el 🔍 Laboratorio se guarda, liquida y mide en silencio en /var/data/v2; a Telegram
 # solo llega la 💵 Cosecha. /silencio off lo vuelve a mostrar (o LAB_SILENCIOSO=false en Render).
 LAB_SILENCIOSO_DEF = os.getenv("LAB_SILENCIOSO", "true").lower() == "true"
+
+# V3.9.9 · Pilares Base y Regla Maestra (ideas de Sandy)
+PILARES = {p.strip().upper() for p in os.getenv("PILARES", "NCAAB|TOTALS,NCAAB|H2H").split(",") if p.strip()}
+REGLA_MAESTRA_ON = os.getenv("REGLA_MAESTRA", "true").lower() == "true"
+RM_VENTANA = int(os.getenv("RM_VENTANA", "7"))          # últimas N cerradas
+RM_GANADAS = int(os.getenv("RM_GANADAS", "5"))          # ganadas dentro de la ventana para subir
+RM_FALLOS = int(os.getenv("RM_FALLOS", "2"))            # fallos seguidos para volver al disco
+RM_MIN_CLV_N = int(os.getenv("RM_MIN_CLV_N", "3"))      # mínimo de cierres medidos dentro de la ventana
+# V3.9.9 · Motor de Capital
+KELLY_NUCLEO = os.getenv("KELLY_NUCLEO", "true").lower() == "true"        # el Kelly del núcleo decide el monto
+NUCLEO_MANDA_ENTRADA = os.getenv("NUCLEO_MANDA_ENTRADA", "true").lower() == "true"  # sin recorte de calibración en pilares
+ESCUDO_ON = os.getenv("ESCUDO", "true").lower() == "true"
+ESCUDO_TECHOS = [float(x) for x in os.getenv("ESCUDO_TECHOS", "0.01,0.025,0.05").split(",")]
+ESCUDO_RETROCESO = float(os.getenv("ESCUDO_RETROCESO", "0.05"))           # 5% bajo el pico máximo → piso
+PISO_PLANO_USD = float(os.getenv("PISO_PLANO_USD", "1.00"))                # entrada plana mientras el bankroll es chico
+PISO_PLANO_KELLY_USD = float(os.getenv("PISO_PLANO_KELLY_USD", "0.50"))    # Kelly del núcleo mínimo para entrar
+PISO_PLANO_HASTA = float(os.getenv("PISO_PLANO_HASTA", "200"))             # la regla del $1 plano aplica hasta este bankroll
+# V3.9.9 · NCAAB|H2H por calidad de precio
+H2H_LIBRE_ON = os.getenv("H2H_LIBRE", "true").lower() == "true"
+H2H_LIBRE_ROI_MAX = float(os.getenv("H2H_LIBRE_ROI_MAX", "0.18"))
+H2H_FRESCURA_SEG = int(os.getenv("H2H_FRESCURA_SEG", "120"))
+# V3.9.9 · Combinadas y Flujo Puro (incuban en silencio en el disco)
+COMB_ON = os.getenv("COMBINADAS", "true").lower() == "true"
+COMB_ROI_PIEZA_MIN = float(os.getenv("COMB_ROI_PIEZA_MIN", "0.025"))
+COMB_ROI_PIEZA_MAX = float(os.getenv("COMB_ROI_PIEZA_MAX", "0.05"))
+COMB_MAX_DIA = int(os.getenv("COMB_MAX_DIA", "4"))
+FLUJO_ON = os.getenv("FLUJO_PURO", "true").lower() == "true"
+FLUJO_DP_MIN = float(os.getenv("FLUJO_DP_MIN", "0.015"))   # el precio afilado se movió 1.5+ puntos de probabilidad
+PRE_PARTIDO_H = float(os.getenv("PRE_PARTIDO_H", "2.0"))   # ventana previa al partido con escaneo turbo
 
 # --- LLAVES DESDE VARIABLES DE ENTORNO (Render -> Environment) ---
 ODDS_API_KEY = (os.getenv("ODDS_API_KEY") or "").strip()
@@ -285,6 +328,8 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
             "queda del otro lado de la línea por varios puntos); o los principios indican que esa ventaja suele "
             "ser error de medición en ese mercado.\n"
             "4) Si los datos son coherentes entre sí, 'aprobada': true.\n"
+            "5) Un solo ROI: si mencionas la ventaja, usa exactamente 'roi_pct'. 'roi_calibrado_pct' es contexto interno: "
+            "no lo cites como otro ROI en el resumen.\n"
             "Responde estrictamente en JSON con las claves: 'aprobada' (boolean), 'resumen' (máximo 2 líneas "
             "técnicas y directas, citando la cuota decimal exacta), 'principio_clave' (ley o concepto de la "
             "biblioteca que respalda el veredicto) y 'motivo_no' (si 'aprobada' es false: la razón concreta "
@@ -356,7 +401,7 @@ QUIET_INTERVAL = int(os.getenv("QUIET_INTERVAL", "5400"))
 TURBO_MODE = os.getenv("TURBO_MODE", "true").lower() == "true"
 TURBO_HORIZON_H = float(os.getenv("TURBO_HORIZON_H", "3.5"))
 PEAK_START_ET = float(os.getenv("PEAK_START_ET", "16.0"))
-PEAK_END_ET = float(os.getenv("PEAK_END_ET", "21.5"))
+PEAK_END_ET = float(os.getenv("PEAK_END_ET", "23.0"))   # V3.9.9: cubre los juegos de la costa oeste
 WKND_PEAK_START = float(os.getenv("WKND_PEAK_START", "11.0"))
 QUIET_START_ET = float(os.getenv("QUIET_START_ET", "0.5"))
 QUIET_END_ET = float(os.getenv("QUIET_END_ET", "9.0"))
@@ -443,7 +488,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V3.9.5-ELITE",
+    "version": "V3.9.9-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -1659,6 +1704,11 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             p_imp = 1.0 / O
             p_novig_entry = float(market_novig.get(key_out, p_imp))
             roi, p_req, stake_f = calc_metrics_and_kelly(p_est, O, q_push, effective_k_factor, roi_floor=roi_floor_eff)
+            # V3.9.9: 🌊 Canalizador de Flujo Puro (el precio afilado se movió y Hard Rock todavía no lo siguió)
+            if (FLUJO_ON and velocidad == "mercado a favor" and roi > 0 and not source.startswith("Consenso")
+                    and LAST_DP.get((ev["id"], mkey, o["name"]), 0.0) >= FLUJO_DP_MIN and not is_period):
+                registrar_flujo(sport, ev, mkey, fam, o, O, p_est, roi, LAST_DP.get((ev["id"], mkey, o["name"]), 0.0),
+                                source, stake_f, now_utc)
             if p_req > 1.0 or roi < NEAR_MISS_ROI:
                 continue
 
@@ -1826,7 +1876,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                                    f"{esc(biblioteca_no[:300])}")
 
             # V3.6 + V3.9.3: etiqueta 💵/🔍 con las reglas del perfil, monto con tope firme por partido
-            etiqueta, motivo_etq = decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport, roi_cal, o.get("point"))
+            etiqueta, motivo_etq = decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport, roi_cal, o.get("point"),
+                                                    edad=age_t)
             # V3.9.5 (mejora 2): una sola entrada 💵 por partido; 🔀 GIRO y 📌 CORRELACIÓN
             conflicto_tipo, conflicto_txt = None, None
             if not es_actualizacion:
@@ -1860,6 +1911,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 except Exception:
                     original = None
             subio_alt = False
+            monto_plano = False
             if original is not None and original["etiqueta"]:
                 # Una actualización conserva la etiqueta y el monto de la señal original: no se invierte dos veces
                 etiqueta = original["etiqueta"]
@@ -1874,8 +1926,17 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 stake_usd = float(original["stake_usd"] or 0.0)
                 stake_tier_pct = float(original["stake_tier_pct"] or 0.0)
             else:
-                stake_usd, stake_tier_pct = stake_usd_calibrado(tier_monto, used_tier, kelly_monto,
-                                                                cosecha=(etiqueta == ETQ_COSECHA))
+                stake_usd, stake_tier_pct, monto_plano, motivo_motor = motor_capital(
+                    tier_monto, used_tier, kelly_monto, O, cosecha=(etiqueta == ETQ_COSECHA))
+                if etiqueta == ETQ_COSECHA and motivo_motor:
+                    # V3.9.9: el Kelly del núcleo no llega al piso de entrada → se mide en 🔍
+                    etiqueta, motivo_etq = ETQ_CALIB, motivo_motor
+                elif etiqueta == ETQ_COSECHA and monto_plano:
+                    notas.append(f"💰 Piso plano: Kelly del núcleo ${bankroll_actual() * kelly_monto * factor_cuota(O):,.2f} "
+                                 f"(≥ ${PISO_PLANO_KELLY_USD:,.2f}) → entrada de ${PISO_PLANO_USD:,.2f} como MICRO · "
+                                 f"{texto_escudo()}")
+                elif etiqueta == ETQ_COSECHA:
+                    notas.append(f"💰 Motor de Capital: Kelly del núcleo × cuota {factor_cuota(O):.2f} · {texto_escudo()}")
                 if etiqueta == ETQ_COSECHA and stake_usd < MIN_INVERSION_USD:
                     # V3.9.3: tope firme del partido. Si ya no cabe el mínimo jugable, la señal pasa a observación
                     etiqueta = ETQ_CALIB
@@ -1919,8 +1980,10 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 cambios_txt = " · ".join(partes_c) or "mejoró la señal"
             estado_original = "💵 COSECHA" if etiqueta == ETQ_COSECHA else "🔍 LABORATORIO"
             # 1. Nivel · ID · rango
-            linea_nivel = (f"<b>{NIVEL_CORTO.get(tier_code, tier_label)} · ID {id_visible(rh_id)} · "
-                           f"{RANGO_TXT.get(tier_code, '')}</b>").replace(" · </b>", "</b>")
+            tier_vista = "micro" if (etiqueta == ETQ_COSECHA and not es_actualizacion and (monto_plano or alt_tope)) else tier_code
+            rango_vista = (f"ROI {roi:+.1%} · monto MICRO" if tier_vista != tier_code else RANGO_TXT.get(tier_code, ''))
+            linea_nivel = (f"<b>{NIVEL_CORTO.get(tier_vista, tier_label)} · ID {id_visible(rh_id)} · "
+                           f"{rango_vista}</b>").replace(" · </b>", "</b>")
             # 2. Estado  ·  6. Monto a invertir · estado
             if es_actualizacion:
                 linea_estado = (f"🔁 <b>ACTUALIZACIÓN DE {id_visible(rh_id)} · YA REGISTRADA</b> "
@@ -1965,7 +2028,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 f"• <b>Probabilidades:</b> p_imp HRB {p_imp:.1%} | p_ref {p_est:.1%} ({esc(source)}, {n_refs}) | "
                 f"p_req({roi_floor_eff:+.1%}) {p_req:.1%}",
                 f"• <b>ROI real estimado:</b> {roi:+.1%} ({ventaja_sobre_piso:+.1%} sobre el piso)",
-                f"• <b>Stake guía:</b> {effective_stake_f:.2%} (0.25x Kelly"
+                f"• <b>Stake del núcleo:</b> {effective_stake_f:.2%} (0.25x Kelly"
                 + (", ya ajustado: " + ", ".join(ajustes_k) if ajustes_k else "") + ")",
                 f"• <b>Stake calibrado:</b> {kelly_cal:.2%} · monto con {modo_kelly} · "
                 f"{texto_confianza(conf_cal, n_vivo_cal)}" + (" · 🛑 freno activo (½)" if freno_factor() < 1 else ""),
@@ -2345,6 +2408,8 @@ def evaluar_categorias():
     unidad = BANKROLL_USD * 0.01 or 1.0
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for cat, filas in grupos.items():
+        if "|".join(cat.split("|")[:2]).upper() in PILARES:
+            continue                         # V3.9.9: los Pilares Base no se pausan por categoría
         n = len(filas)
         clvs = [float(r["clv"]) for r in filas if r["clv"] is not None]
         clv = statistics.mean(clvs) if clvs else None
@@ -2480,7 +2545,7 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
 
     br, pico, dd = curva_bankroll()
     var = br - BANKROLL_USD
-    L = [f"🌅 <b>{titulo} · Real Harvest V3.9.5 ÉLITE</b>",
+    L = [f"🌅 <b>{titulo} · Real Harvest V3.9.9 ÉLITE</b>",
          f"{now.astimezone(ET_TZ).strftime('%d/%m/%Y %I:%M %p')} ET",
          f"💵 Bankroll actual <b>${br:,.2f}</b> (inicio ${BANKROLL_USD:,.2f} · {var:+,.2f} USD · {var / BANKROLL_USD if BANKROLL_USD else 0:+.2%})",
          f"   Punto más alto ${pico:,.2f} · caída desde el pico {dd:.1%} · 1 u = ${BANKROLL_USD * 0.01:,.2f}", ""]
@@ -2511,9 +2576,10 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
             stats.append((cat, s, cerr))
     L.append("")
     L.append("<b>Diagnóstico operativo</b> (solo jugadas con inversión)")
-    top = sorted([x for x in stats if x[1]["neto"] > 0], key=lambda x: -x[1]["neto"])[:3]
+    # V3.9.9: primero la muestra validada (NCAAB adelante), luego la ganancia
+    top = sorted([x for x in stats if x[1]["neto"] > 0], key=lambda x: (-x[2], -x[1]["neto"]))[:3]
     if top:
-        L.append("💰 Dónde enfocar capital (top 3 por ganancia):")
+        L.append("💰 Dónde enfocar capital (por muestra validada):")
         for cat, s, cerr in top:
             muestra = "" if cerr >= CAT_MIN_CLOSED else f" · muestra chica ({cerr})"
             L.append(f"   • {esc(cat)}: {s['g']}-{s['p']}-{s['pu']} · {s['neto']:+,.2f} USD sobre ${s['invertido']:,.2f} · ROI real {s['roi']:+.1%}{muestra}")
@@ -2525,7 +2591,8 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
         L.append("🎚️ Calibración en vivo (misma confianza que ves en las alertas):")
         for g, d in sorted(vivo.items(), key=lambda x: -x[1]["n"])[:8]:
             n_g = int(round(d["n"]))
-            modo = "Kelly guía" if (n_g < CAL_VIVO_MIN or not KELLY_CALIBRADO) else "mezcla guía + calibrado"
+            modo = ("Kelly del núcleo" if KELLY_NUCLEO else
+                    ("Kelly guía" if (n_g < CAL_VIVO_MIN or not KELLY_CALIBRADO) else "mezcla guía + calibrado"))
             L.append(f"   • {esc(g)}: {texto_confianza(n_g / (n_g + CAL_PRIOR_N), n_g)} · monto con {modo}")
     try:
         calib = v36_rows("SELECT * FROM categorias WHERE estado = 'calibracion'")
@@ -2544,8 +2611,10 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
     if contra_txt:
         L.append("🔄 Regla del lado contrario (señales de 5%+, a 1 unidad):")
         L += [f"   • {x}" for x in contra_txt]
+    L.append(texto_escudo())
     L.append("")
-    L.append(f"Créditos The Odds API: {STATE.get('credits_left')} · gastados hoy: {STATE.get('daily_credits_spent')}")
+    L.append(f"Créditos The Odds API: {STATE.get('credits_left')} · gastados hoy: {STATE.get('daily_credits_spent')}"
+             f" · Llave 2: {capa_b_usadas_hoy()}/{CAPA_B_MAX_DIA}")
     return "\n".join(L)
 
 
@@ -2688,6 +2757,7 @@ def bucle_comandos():
     if not (TG_COMMANDS and TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID):
         return
     offset = None
+    espera = 2.0
     while not STOP.is_set():
         try:
             params = {"timeout": "25", "allowed_updates": json.dumps(["message"])}
@@ -2695,8 +2765,9 @@ def bucle_comandos():
                 params["offset"] = str(offset)
             url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getUpdates"
             req = urllib.request.Request(url, data=urllib.parse.urlencode(params).encode("utf-8"), method="POST")
-            with urllib.request.urlopen(req, timeout=35) as r:
+            with urllib.request.urlopen(req, timeout=45) as r:   # V3.9.9: siempre por encima del long polling (25 s)
                 resp = json.loads(r.read().decode("utf-8"))
+            espera = 2.0
             for upd in resp.get("result", []):
                 offset = upd["update_id"] + 1
                 msg = upd.get("message") or {}
@@ -2719,6 +2790,12 @@ def bucle_comandos():
                     except Exception as e:
                         print(f"[COMANDO] {type(e).__name__}: {e}")
                         send_telegram("No pude completar el comando; queda registrado en los logs.")
+        except (ConnectionResetError, ConnectionAbortedError, TimeoutError, urllib.error.URLError, OSError) as e:
+            # V3.9.9: Errno 104 y cortes de red → reconexión silenciosa con espera progresiva (2 s … 60 s)
+            if espera >= 30:
+                print(f"[COMANDOS] reconectando ({type(e).__name__}), próximo intento en {espera:.0f}s")
+            STOP.wait(espera)
+            espera = min(60.0, espera * 2)
         except Exception as e:
             print(f"[COMANDOS] {type(e).__name__}: {e}")
             STOP.wait(10)
@@ -2903,6 +2980,8 @@ def kelly_para_monto(sport: str, fam: str, kelly_guia: float, kelly_cal: float):
     del Kelly guía (0.25x con todos sus ajustes). Después, mezcla guía y calibrado según la confianza:
     cuanto más muestra, más pesa el calibrado. Devuelve (pct, modo, confianza, n_vivo)."""
     conf, n = confianza_calibracion(sport, fam)
+    if KELLY_NUCLEO:
+        return kelly_guia, "Kelly del núcleo", conf, n          # V3.9.9: el núcleo manda en dinero real
     if not KELLY_CALIBRADO or n < CAL_VIVO_MIN:
         return kelly_guia, "Kelly guía", conf, n
     return (1.0 - conf) * kelly_guia + conf * kelly_cal, "mezcla guía + calibrado", conf, n
@@ -2917,14 +2996,10 @@ def texto_confianza(conf: float, n: int) -> str:
 # ---------------- Bankroll real y freno del 10% ----------------
 
 def curva_bankroll():
-    try:
-        rows = v36_rows("""SELECT neto_usd FROM signals WHERE etiqueta = ? AND resultado IN ('GANADA','PERDIDA','PUSH')
-                           ORDER BY settled_utc, created_utc""", (ETQ_COSECHA,))
-    except Exception:
-        rows = []
+    # V3.9.9: incluye las combinadas y el flujo que llegaron a invertirse
     br = pico = BANKROLL_USD
-    for r in rows:
-        br += float(r["neto_usd"] or 0.0)
+    for _, _, neto, _ in _historial_dinero():
+        br += neto
         pico = max(pico, br)
     dd = (pico - br) / pico if pico > 0 else 0.0
     return br, pico, dd
@@ -2962,9 +3037,10 @@ SPREAD_MAX_COSECHA = float(os.getenv("SPREAD_MAX_COSECHA", "10"))   # spreads de
 MOTIVO_TRAMPA = "ventaja de 5%+ (zona de error de medición: va 10-28 en vivo) · se mide el lado contrario en sombra"
 
 
-def bloqueo_perfil(fam: str, O: float, roi: float, linea) -> str | None:
-    """V3.9.3: reglas fijas que mandan una señal a 🔍 aunque tenga ventaja. Devuelve el motivo o None."""
-    if roi >= ROI_TRAMPA_MIN:
+def bloqueo_perfil(fam: str, O: float, roi: float, linea, sin_trampa: bool = False) -> str | None:
+    """V3.9.3: reglas fijas que mandan una señal a 🔍 aunque tenga ventaja. Devuelve el motivo o None.
+    V3.9.9: sin_trampa=True deja pasar el 5%+ (NCAAB|H2H con precio afilado y fresco)."""
+    if roi >= ROI_TRAMPA_MIN and not sin_trampa:
         return MOTIVO_TRAMPA
     if fam == "h2h" and O >= H2H_MAX_DEC - 1e-9:
         return "moneyline de +150 o más (va 7-17 en vivo): solo observación"
@@ -2980,10 +3056,24 @@ def bloqueo_perfil(fam: str, O: float, roi: float, linea) -> str | None:
     return None
 
 
-def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", roi_cal=None, linea=None):
+def es_pilar(sport: str, fam: str) -> bool:
+    """V3.9.9: NCAAB|TOTALS y NCAAB|H2H son Pilares Base: nunca bajan a 🔍 por varianza corta."""
+    return bool(sport) and grupo_de(sport, fam).upper() in PILARES
+
+
+def es_h2h_libre(sport, fam, O, roi, source, alt_delta, edad) -> bool:
+    """V3.9.9 (idea de Sandy): NCAAB|H2H se evalúa en todo su rango por calidad de precio: fuente afilada directa
+    (Pinnacle o Multi-Sharp, no consenso ni línea proyectada) y cuota de Hard Rock fresca."""
+    return (H2H_LIBRE_ON and sport == "basketball_ncaab" and fam == "h2h" and (alt_delta or 0) == 0
+            and (str(source).startswith("Pinnacle") or str(source).startswith("Multi-Sharp"))
+            and edad is not None and edad <= H2H_FRESCURA_SEG and roi < H2H_LIBRE_ROI_MAX)
+
+
+def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", roi_cal=None, linea=None, edad=None):
     if is_period_market(mkey) or fam not in ("spreads", "totals", "h2h"):
         return ETQ_CALIB, "mercado de periodo"
-    motivo_perfil = bloqueo_perfil(fam, O, roi, linea)
+    h2h_libre = es_h2h_libre(sport, fam, O, roi, source, alt_delta, edad)
+    motivo_perfil = bloqueo_perfil(fam, O, roi, linea, sin_trampa=h2h_libre)
     if motivo_perfil:
         return ETQ_CALIB, motivo_perfil
     if alt_delta > 0 and not (ALT_COSECHA_ON and sport == "basketball_ncaab" and fam in ("totals", "spreads")
@@ -2995,16 +3085,20 @@ def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", 
         return ETQ_CALIB, "moneyline más cargado que -110"
     piso = COSECHA_ROI_MIN + (piso_offset(sport, fam) if sport else 0.0)
     # V3.9.3: el 5%+ ya no entra ni con Pinnacle exacta (bloqueo_perfil lo manda a 🔍)
-    if not (piso <= roi < min(COSECHA_ROI_MAX, ROI_TRAMPA_MIN)):
-        return ETQ_CALIB, f"ventaja fuera del rango {piso:.1%}–4.9%"
-    if roi_cal is not None and roi_cal < piso:
+    techo_roi = H2H_LIBRE_ROI_MAX if h2h_libre else min(COSECHA_ROI_MAX, ROI_TRAMPA_MIN)
+    if not (piso <= roi < techo_roi):
+        return ETQ_CALIB, f"ventaja fuera del rango {piso:.1%}–{techo_roi - 0.001:.1%}"
+    # V3.9.9: en los Pilares manda el ROI del núcleo (estiman casi exacto); la calibración no recorta la entrada
+    if roi_cal is not None and roi_cal < piso and not (NUCLEO_MANDA_ENTRADA and es_pilar(sport, fam)):
         return ETQ_CALIB, f"la calibración baja la ventaja a {roi_cal:+.1%}"
-    if categoria_estado(categoria) == "calibracion":
+    if categoria_estado(categoria) == "calibracion" and not es_pilar(sport, fam):
         return ETQ_CALIB, f"categoría {categoria} en laboratorio"
     if sport and madurez_de(sport, fam) != "COSECHA":
         return ETQ_CALIB, f"vertical {grupo_de(sport, fam)} en 🔍 laboratorio (mapa de madurez)"
     if alt_delta > 0:
         return ETQ_COSECHA, MOTIVO_ALT39
+    if h2h_libre and roi >= ROI_TRAMPA_MIN:
+        return ETQ_COSECHA, "NCAAB|H2H 5%+ con precio afilado y fresco (V3.9.9)"
     return ETQ_COSECHA, "cumple todas las condiciones"
 
 
@@ -3026,6 +3120,109 @@ def stake_usd_calibrado(tier_code, used_tier_pct, kelly_pct, cosecha: bool = Fal
     return usd, usd / br
 
 
+# ---------------- V3.9.9: Motor de Capital · Escudo de Ganancias (ideas de Sandy) ----------------
+
+def factor_cuota(O: float) -> float:
+    """Más fracción en cuotas de alta probabilidad; menos en underdogs, donde el pago ya multiplica."""
+    if O < 2.0:
+        return 1.0
+    return 0.85 if O < 2.5 else 0.70
+
+
+ESCUDO_CACHE = {"ts": -1e9, "v": (0, ESCUDO_TECHOS[0], "inicio")}
+
+
+def _historial_dinero():
+    """Todas las entradas con dinero real ya cerradas (señales, combinadas y flujo), en orden de liquidación."""
+    filas = []
+    try:
+        for r in v36_rows("""SELECT settled_utc, created_utc, resultado, neto_usd, COALESCE(clv_pct, clv_novig_pct) AS clv
+                             FROM signals WHERE etiqueta = ? AND COALESCE(stake_usd, 0) > 0
+                             AND resultado IN ('GANADA','PERDIDA','PUSH')""", (ETQ_COSECHA,)):
+            filas.append((r["settled_utc"] or r["created_utc"] or "", r["resultado"], float(r["neto_usd"] or 0), r["clv"]))
+        for tabla in ("combinadas", "flujo"):
+            for r in v36_rows(f"""SELECT settled_utc, created_utc, resultado, neto_usd, clv_pct AS clv FROM {tabla}
+                                  WHERE COALESCE(stake_usd, 0) > 0 AND resultado IN ('GANADA','PERDIDA','PUSH')"""):
+                filas.append((r["settled_utc"] or r["created_utc"] or "", r["resultado"], float(r["neto_usd"] or 0), r["clv"]))
+    except Exception:
+        pass
+    return sorted(filas, key=lambda x: x[0])
+
+
+def escudo_estado(force: bool = False):
+    """Escudo de Ganancias con pico máximo (High-Water Mark). Se recalcula desde el disco, sin estado aparte:
+    · Expansión: 2 aciertos seguidos con CLV positivo, o 5 de las últimas 7 → sube un escalón (1% → 2.5% → 5%).
+    · Contracción: 1 fallo baja un escalón; 2 fallos seguidos o 5% bajo el pico → piso protegido.
+    Devuelve (escalón, techo, motivo)."""
+    if not force and time.monotonic() - ESCUDO_CACHE["ts"] < 120:
+        return ESCUDO_CACHE["v"]
+    nivel, motivo = 0, "inicio"
+    br = pico = BANKROLL_USD
+    fallos = aciertos_clv = 0
+    ultimas = []
+    for _, res, neto, clv in _historial_dinero():
+        br += neto
+        pico = max(pico, br)
+        if res == "PUSH":
+            continue
+        ultimas = (ultimas + [res == "GANADA"])[-7:]
+        if res == "PERDIDA":
+            fallos += 1
+            aciertos_clv = 0
+            if fallos >= 2:
+                nivel, motivo = 0, "2 fallos seguidos → piso protegido"
+            else:
+                nivel, motivo = max(0, nivel - 1), "1 fallo → baja un escalón"
+        else:
+            fallos = 0
+            aciertos_clv = aciertos_clv + 1 if (clv is not None and float(clv) > 0) else 0
+            if aciertos_clv >= 2 or (len(ultimas) == 7 and sum(ultimas) >= 5):
+                if nivel < len(ESCUDO_TECHOS) - 1:
+                    nivel, motivo = nivel + 1, "tracción confirmada → sube un escalón"
+                aciertos_clv = 0
+        if pico > 0 and (pico - br) / pico >= ESCUDO_RETROCESO:
+            nivel, motivo = 0, f"retroceso de {(pico - br) / pico:.1%} desde el pico ${pico:,.2f} → piso protegido"
+    v = (nivel, ESCUDO_TECHOS[min(nivel, len(ESCUDO_TECHOS) - 1)], motivo)
+    ESCUDO_CACHE.update(ts=time.monotonic(), v=v)
+    return v
+
+
+def texto_escudo() -> str:
+    n, techo, motivo = escudo_estado()
+    return f"🛡️ Escudo: techo {techo:.1%} (escalón {n + 1}/{len(ESCUDO_TECHOS)} · {motivo})"
+
+
+def motor_capital(tier_code, used_tier_pct, kelly_pct, O, cosecha: bool = False):
+    """V3.9.9: devuelve (usd, pct, entrada_plana, motivo_para_laboratorio).
+    · El Kelly del núcleo, ajustado por cuota, propone el monto; el Escudo pone el techo; el tope del partido manda.
+    · Mientras el bankroll es chico (< PISO_PLANO_HASTA): Kelly ≥ $0.50 → $1.00 plano (MICRO); por debajo → 🔍."""
+    if not ESCUDO_ON:
+        usd, pct = stake_usd_calibrado(tier_code, used_tier_pct, kelly_pct, cosecha=cosecha)
+        return usd, pct, False, None
+    br = bankroll_actual()
+    if br <= 0:
+        return 0.0, 0.0, False, None
+    libre = max(0.0, MAX_EVENT_PCT - used_tier_pct)
+    k = max(0.0, kelly_pct) * factor_cuota(O) * freno_factor()
+    if cosecha and br < PISO_PLANO_HASTA:
+        if br * k < PISO_PLANO_KELLY_USD - 1e-9:
+            return 0.0, 0.0, False, (f"Kelly del núcleo ${br * k:,.2f} por debajo del piso de entrada "
+                                     f"${PISO_PLANO_KELLY_USD:,.2f}")
+        pct = PISO_PLANO_USD / br
+        if pct > libre + 1e-12:
+            return 0.0, 0.0, False, (f"tope del {MAX_EVENT_PCT:.0%} del partido alcanzado "
+                                     f"(ya invertido {used_tier_pct:.2%} del bankroll)")
+        return PISO_PLANO_USD, pct, True, None
+    techo = escudo_estado()[1]
+    pct = max(0.0, min(techo, k, libre))
+    if cosecha:
+        pct_min = MIN_INVERSION_USD / br
+        if pct < pct_min and libre >= pct_min - 1e-12:
+            pct = pct_min
+    usd = math.floor(br * pct * 100 + 1e-6) / 100
+    return usd, usd / br, False, None
+
+
 # ---------------- Liquidación (señales + sombra) ----------------
 
 def liquidar_resultados(force: bool = False) -> int:
@@ -3040,6 +3237,10 @@ def liquidar_resultados(force: bool = False) -> int:
         try:
             pend = [("s", r) for r in v36_rows("SELECT * FROM signals WHERE resultado IS NULL")]
             pend += [("h", r) for r in v36_rows("SELECT * FROM sombra WHERE resultado IS NULL")]
+            try:
+                pend += [("f", r) for r in v36_rows("SELECT * FROM flujo WHERE resultado IS NULL")]   # V3.9.9
+            except Exception:
+                pass
         except Exception as e:
             print(f"[LIQUIDACIÓN] lectura: {type(e).__name__}: {e}")
             return 0
@@ -3050,7 +3251,7 @@ def liquidar_resultados(force: bool = False) -> int:
                 continue
             horas = (now - com).total_seconds() / 3600.0
             if is_period_market(r["mercado"]) or horas > SCORES_DAYS * 24:
-                tabla, llave = ("signals", "sig_id") if tipo == "s" else ("sombra", "sig")
+                tabla, llave = {"s": ("signals", "sig_id"), "h": ("sombra", "sig"), "f": ("flujo", "sig")}[tipo]
                 v36_exec(f"UPDATE {tabla} SET resultado = 'SIN DATO', settled_utc = ? WHERE {llave} = ?", (ahora, r[llave]))
                 continue
             if horas >= SETTLE_AFTER_H:
@@ -3089,6 +3290,12 @@ def liquidar_resultados(force: bool = False) -> int:
                         "UPDATE signals SET resultado = ?, marcador = ?, neto_usd = ?, neto_u = ?, settled_utc = ? WHERE sig_id = ?",
                         (res, marcador, round(neto, 2), round(neto / unidad, 3) if unidad else None, ahora, r["sig_id"]),
                     )
+                elif tipo == "f":
+                    O = float(r["cuota"])
+                    k_ = ((O - 1.0) if res == "GANADA" else (-1.0 if res == "PERDIDA" else 0.0)) * mitad
+                    st_ = float(r["stake_usd"] or 0.0)
+                    v36_exec("UPDATE flujo SET resultado = ?, neto_u = ?, neto_usd = ?, settled_utc = ? WHERE sig = ?",
+                             (res, round(k_, 3), round(st_ * k_, 2), ahora, r["sig"]))
                 else:
                     O = float(r["cuota"])
                     neto_u = ((O - 1.0) if res == "GANADA" else (-1.0 if res == "PERDIDA" else 0.0)) * mitad
@@ -3100,6 +3307,19 @@ def liquidar_resultados(force: bool = False) -> int:
             CAL_CACHE["ts"] = -1e9
             evaluar_categorias()
             revisar_freno()
+        # V3.9.9: combinadas (se cierran cuando todas sus piezas tienen resultado), Escudo y Regla Maestra al instante
+        try:
+            cerradas += liquidar_combinadas(ahora)
+        except Exception as e:
+            print(f"[COMBINADAS] liquidación: {type(e).__name__}: {e}")
+        ESCUDO_CACHE["ts"] = -1e9
+        try:
+            avisos = regla_maestra()
+            if avisos:
+                guardar_aprendizaje_extra(avisos)
+                enviar_largo("⚖️ <b>REGLA MAESTRA · el ecosistema se movió</b>\n" + "\n".join(f"• {x}" for x in avisos))
+        except Exception as e:
+            print(f"[REGLA MAESTRA] {type(e).__name__}: {e}")
         return cerradas
     finally:
         SETTLE_LOCK.release()
@@ -3226,8 +3446,9 @@ def construir_voz() -> str:
     for r in todas:
         if r["categoria"] and cerr(r):
             grupos.setdefault(r["categoria"], []).append(r)
-    mejores = sorted(((c, _resumen(rs)) for c, rs in grupos.items()), key=lambda x: -x[1]["neto_u"])
-    for c, s in mejores[:3]:
+    mejores = sorted(((c, _resumen(rs)) for c, rs in grupos.items()),
+                     key=lambda x: (-(x[1]["g"] + x[1]["p"] + x[1]["pu"]), -x[1]["neto_u"]))   # V3.9.9: muestra primero
+    for c, s in [m for m in mejores if m[1]["neto_u"] > 0][:3]:
         if s["neto_u"] > 0:
             bien.append(f"{esc(c)}: {s['g']}-{s['p']}-{s['pu']} · {s['neto_u']:+.2f} u — aquí está la cosecha.")
     cierre_txt = lineas_cierre(todas)
@@ -3288,7 +3509,7 @@ def construir_voz() -> str:
     if filtro_txt:
         L += ["", "🚦 <b>Filtro por categoría (últimas 24 h)</b>"] + [f"• {x}" for x in filtro_txt]
     if cierre_txt:
-        L += ["", "🎯 <b>Contra el cierre (CLV real vs Pinnacle sin margen)</b>"] + [f"• {x}" for x in cierre_txt]
+        L += ["", "🎯 <b>Contra el cierre · CLV Operativo y CLV Sombras por separado</b> (vs Pinnacle sin margen)"] + [f"• {x}" for x in cierre_txt]
     contra_txt = lineas_lado_contrario()
     if contra_txt:
         L += ["", "🔄 <b>Regla del lado contrario (señales de 5%+)</b>"] + [f"• {x}" for x in contra_txt]
@@ -3314,11 +3535,18 @@ def construir_voz() -> str:
         L += ["", "🔎 <b>Patrones que el radar descubrió</b>"] + [f"• {x}" for x in pats]
     if sugiere:
         L += ["", "🧭 <b>Lo que el radar sugiere programar</b>"] + [f"• {x}" for x in sugiere]
-    aprendio = lineas_aprendizaje()
+    aprendio = lineas_aprendizaje(solo_cambios=True)      # V3.9.9: si no hubo movimientos, no se repite lo de las 4 AM
     if aprendio:
-        L += ["", "🗺️ <b>Lo que el ecosistema aprendió anoche</b> (mapa vivo y pisos dinámicos)"] + [f"• {x}" for x in aprendio]
+        L += ["", "🗺️ <b>Lo que el ecosistema aprendió anoche</b> (mapa vivo, Regla Maestra y pisos)"] + [f"• {x}" for x in aprendio]
+    L += ["", f"⚖️ <b>Regla Maestra · progreso</b> (sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallos)"]
+    L += [f"• {x}" for x in lineas_progreso()]
+    comb = lineas_combinadas()
+    if comb:
+        L += ["", "🎯 <b>Combinadas</b>"] + [f"• {x}" for x in comb]
+    L += ["", f"{texto_escudo()}"]
     if CAPA_E_ON:
-        L += ["", "🧭 <b>Capa E · ¿Quién gana y quién pierde?</b>"] + [f"• {x}" for x in lineas_capa_e()]
+        n_e = _medir_capa_e()[0]
+        L += ["", f"🧭 Capa E: {'filtro oficial' if capa_e_activa() else f'midiendo {n_e}/{CAPA_E_N} cerradas'} · detalle en /capae"]
     if props:
         cab = ("📐 <b>Pisos en camino</b> (se aplican solos en el cierre de las 4 AM, un paso por noche, piso duro "
                f"{PISO_DURO:.1%})" if PISOS_AUTO_ON else "📐 <b>Propuestas de piso</b> (responde /aprobar para aplicarlas)")
@@ -3334,9 +3562,9 @@ def lectura_ia(bien, ajusta, tiempo, pide, props) -> str:
         return ""
     try:
         r = oai_client.chat.completions.create(
-            model="gpt-4o-mini", temperature=0.2, max_tokens=180,
+            model="gpt-4o-mini", temperature=0.2, max_tokens=220,
             messages=[
-                {"role": "system", "content": "Eres el auditor de Real Harvest. Con SOLO los datos dados, escribe 2 o 3 frases en español sencillo, tono sereno y positivo, sin inventar números ni dar órdenes de invertir. Empieza por lo que funciona."},
+                {"role": "system", "content": "Eres el auditor de Real Harvest. Con SOLO los datos dados, escribe 2 frases en español sencillo, tono sereno, de liderazgo y plenitud, sin inventar números ni dar órdenes de invertir. Empieza por lo que funciona. Termina SIEMPRE con una línea nueva que empiece por 'Acción:' y diga UNA sola acción concreta de programación u observación para hoy, basada en los datos (por ejemplo, qué vertical vigilar o qué regla medir)."},
                 {"role": "user", "content": json.dumps({"bien": bien, "ajusta": ajusta, "tiempo": tiempo[:6], "pide": pide, "propuestas": props}, ensure_ascii=False)},
             ],
         )
@@ -3853,7 +4081,8 @@ def _guardar_cierre(r, c, ahora: str):
                   round(clv_price, 4) if clv_price is not None else None, ahora, round(clv, 4),
                   c["linea"], c["fuente"], round(c["p"], 4), r["sig"]))
     else:
-        v36_exec("""UPDATE sombra SET clv_pct = ?, linea_cierre = ?, fuente_cierre = ?, p_cierre_fair = ?, cuota_cierre = ?
+        tabla = "flujo" if r["tipo"] == "f" else "sombra"      # V3.9.9: el Flujo Puro mide su cierre igual
+        v36_exec(f"""UPDATE {tabla} SET clv_pct = ?, linea_cierre = ?, fuente_cierre = ?, p_cierre_fair = ?, cuota_cierre = ?
                     WHERE sig = ?""", (round(clv, 4), c["linea"], c["fuente"], round(c["p"], 4), c["cuota_hrb"], r["sig"]))
 
 
@@ -3943,12 +4172,14 @@ def lineas_cierre(todas) -> list:
         val = [r for r in con(todas, ETQ_COSECHA) if filtro(r)]
         mon = [r for r in con(todas, ETQ_CALIB) if filtro(r)]
         sh = [r for r in som if titulo == "Acumulado" or (r["created_utc"] or "") >= hace24]
+        if val or mon:
+            partes.append(_linea_clv("CLV Operativo (💵+🔍)", [float(r["clv_pct"]) for r in val + mon]))
         if val:
             partes.append(_linea_clv("💵 Cosecha", [float(r["clv_pct"]) for r in val]))
         if mon:
             partes.append(_linea_clv("🔍 Laboratorio", [float(r["clv_pct"]) for r in mon]))
         if sh:
-            partes.append(_linea_clv("Sombra (bajo el piso)", [float(r["clv_pct"]) for r in sh]))
+            partes.append(_linea_clv("CLV Sombras (bajo el piso, aparte)", [float(r["clv_pct"]) for r in sh]))
         if partes:
             L.append(f"<b>{titulo}</b>: " + " | ".join(partes))
     if sin:
@@ -3997,7 +4228,7 @@ CAPA_A_ON = os.getenv("CAPA_A", "true").lower() == "true"
 CAPA_A_INICIO = os.getenv("CAPA_A_INICIO", "2026-11-02")
 CAPA_B_ON = os.getenv("CAPA_B", "true").lower() == "true"
 CAPA_B_MODEL = os.getenv("CAPA_B_MODEL", "gpt-4o-mini")
-CAPA_B_MAX_DIA = int(os.getenv("CAPA_B_MAX_DIA", "30"))
+CAPA_B_MAX_DIA = int(os.getenv("CAPA_B_MAX_DIA", "150"))   # V3.9.9: techo 150 por defecto
 CAPA_B_RESERVA_VALIDADAS = int(os.getenv("CAPA_B_RESERVA", "10"))
 CAPA_B_MONITOREO = os.getenv("CAPA_B_MONITOREO", "true").lower() == "true"
 VOZ_ETQ_MIN = int(os.getenv("VOZ_ETIQUETA_MIN", "5"))
@@ -4014,6 +4245,7 @@ ALTITUD = {"air force falcons", "wyoming cowboys", "colorado buffaloes", "colora
 
 V39_STATE = {"espn_ultimo": 0.0, "espn_backfill": False, "alt_cache": {}, "b_dia": None, "b_usadas": 0}
 LAST_P = {}
+LAST_DP = {}
 CAPA_B_COLA = _queue.Queue()
 
 VARIABLES_B = [
@@ -4314,11 +4546,13 @@ def registrar_movimiento(ev_id: str, mkey: str, name: str, point, p_est: float) 
     clave = (ev_id, mkey, name)
     previo = LAST_P.get(clave)
     LAST_P[clave] = (point, p_est, time.time())
+    LAST_DP[clave] = 0.0
     if previo is None:
         return "primera foto"
     if previo[0] != point:
         return "línea cambió"
     dp = p_est - previo[1]
+    LAST_DP[clave] = dp          # V3.9.9: el Canalizador de Flujo Puro lee el tamaño del movimiento
     return "mercado a favor" if dp >= 0.005 else ("mercado en contra" if dp <= -0.005 else "estable")
 
 
@@ -4497,6 +4731,11 @@ def edit_telegram(message_id, message: str) -> bool:
 
 # ---------------- Capa B: auditor proactivo con búsqueda web ----------------
 
+def capa_b_usadas_hoy() -> int:
+    """V3.9.9: consultas de la Llave 2 usadas hoy (se muestra como X/150 en cada ciclo del log de Render)."""
+    return V39_STATE["b_usadas"] if V39_STATE["b_dia"] == datetime.now(ET_TZ).strftime("%Y-%m-%d") else 0
+
+
 def capa_b_cupo(es_validada: bool) -> bool:
     if not CAPA_B_ON or oai_client is None:
         return False
@@ -4654,6 +4893,34 @@ def _etiqueta_honesta(ver: str, conf: str, n_fuente: int) -> tuple[str, str]:
     return ver, orden[min(orden.index(conf), orden.index(tope))]
 
 
+# V3.9.9 (idea de Sandy): "confianza alta" solo cuando el dato real la sostiene y está ligado al mercado
+VARIABLES_POR_MERCADO = {
+    "TOTALS": {"lesiones", "rotaciones", "dependencia_triple", "arbitros", "torneo_neutral", "altitud_cancha",
+               "viaje_zona_horaria", "movimiento_linea", "examenes", "partido_trampa"},
+    "EQUIPO": {"lesiones", "rotaciones", "coach_nuevo", "continuidad_plantel", "presion_reputacional", "incentivos",
+               "rivalidad", "movimiento_linea", "viaje_zona_horaria", "altitud_cancha", "partido_trampa", "patron_coach"},
+}
+L2_ALTA_MIN = int(os.getenv("L2_ALTA_MIN", "2"))
+L2_COBERTURA_MIN = float(os.getenv("L2_COBERTURA_MIN", "0.40"))
+
+
+def confianza_alta_precisa(ver: str, conf: str, tags: dict, mercado, n_fuente: int):
+    """Alta solo con 2+ variables con fuente a favor del veredicto (a favor si CONFIRMA, en contra si CONTRADICE),
+    ligadas al mercado evaluado, 0 en sentido opuesto y cobertura de 40%+ de las 19. Si no, baja a media."""
+    if conf != "alta" or ver not in ("CONFIRMA", "CONTRADICE"):
+        return ver, conf, ""
+    ligadas = VARIABLES_POR_MERCADO["TOTALS" if "TOTAL" in str(mercado or "").upper() else "EQUIPO"]
+    apoyo = "a favor" if ver == "CONFIRMA" else "en contra"
+    opuesto = "en contra" if ver == "CONFIRMA" else "a favor"
+    n_apoyo = sum(1 for k in ligadas if tags.get(k) == apoyo)
+    n_opuesto = sum(1 for k, _ in VARIABLES_B if tags.get(k) == opuesto)
+    cobertura = n_fuente / max(1, len(VARIABLES_B))
+    if n_apoyo >= L2_ALTA_MIN and n_opuesto == 0 and cobertura >= L2_COBERTURA_MIN:
+        return ver, "alta", f"alta sostenida: {n_apoyo} variables {apoyo} ligadas al mercado · cobertura {cobertura:.0%}"
+    return ver, "media", (f"baja a media: {n_apoyo} {apoyo} ligadas al mercado (pide {L2_ALTA_MIN}), {n_opuesto} {opuesto}, "
+                          f"cobertura {cobertura:.0%} (pide {L2_COBERTURA_MIN:.0%})")
+
+
 def procesar_job_b(job: dict):
     ficha = _ficha_fuentes(job)
     job["fuentes_txt"] = (ficha or {}).get("texto_llave2", "")
@@ -4687,6 +4954,7 @@ def procesar_job_b(job: dict):
     guardar_etiquetas(job["sig"], "B", tags, detalle)
     n_fuente = sum(1 for k, _ in VARIABLES_B if tags[k] != "sin confirmar")
     ver, conf = _etiqueta_honesta(ver, conf, n_fuente)
+    ver, conf, regla_alta = confianza_alta_precisa(ver, conf, tags, job.get("mercado"), n_fuente)
     # V3.9.5 (mejora 3): contexto fuerte en contra con confianza alta → 🔍 LABORATORIO, siempre
     bajada = ver == "CONTRADICE" and conf == "alta"
     if bajada:
@@ -4738,6 +5006,8 @@ def procesar_job_b(job: dict):
     en_contra = sum(1 for k, _ in VARIABLES_B if tags[k] == "en contra")
     lineas.append(f"• Variables: {n_fuente} con fuente (a favor {a_favor} · en contra {en_contra} · neutrales {neutras}) "
                   f"· {sin} sin cobertura")
+    if regla_alta:
+        lineas.append(f"• Confianza: {esc(regla_alta)}")
     sub = submercado_limpio(datos.get("submercado"), job)
     if sub:
         lineas.append(f"• Submercado a vigilar: {esc(sub)}")
@@ -4872,7 +5142,7 @@ def diagnostico_fuentes() -> str:
         return "🧩 <b>fuentes.py: OFF</b>\nEl archivo no cargó. Revisa en los Logs la línea que empieza con [FUENTES]."
     F = FUENTES
     hoy = datetime.now(ET_TZ)
-    L = [f"🧩 <b>FUENTES · Real Harvest V3.9.5</b> · {hoy:%d/%m %I:%M %p} ET", "<i>Sin gasto de The Odds API ni OpenAI</i>", ""]
+    L = [f"🧩 <b>FUENTES · Real Harvest V3.9.9</b> · {hoy:%d/%m %I:%M %p} ET", "<i>Sin gasto de The Odds API ni OpenAI</i>", ""]
 
     def ok(b):
         return "✅" if b else "⚠️"
@@ -4977,6 +5247,8 @@ def madurez_clave(clave: str) -> str:
     v = meta_get(f"madurez|{clave}")
     if v in ("COSECHA", "LABORATORIO"):
         return v
+    if clave.upper() in PILARES:
+        return "COSECHA"                     # V3.9.9: Pilar Base
     if MAPA_VIVO_ON:
         a = meta_get(f"madurez_auto|{clave}")
         if a in ("COSECHA", "LABORATORIO"):
@@ -4987,6 +5259,8 @@ def madurez_clave(clave: str) -> str:
 def origen_madurez(clave: str) -> str:
     if meta_get(f"madurez|{clave}") in ("COSECHA", "LABORATORIO"):
         return "manual"
+    if clave.upper() in PILARES:
+        return "pilar"
     if MAPA_VIVO_ON and meta_get(f"madurez_auto|{clave}") in ("COSECHA", "LABORATORIO"):
         return "automático"
     return "base"
@@ -5204,7 +5478,7 @@ def revisar_mapa_vivo() -> list:
             grupos.setdefault(grupo_de(r["deporte"], r["market_fam"]), []).append(r)
     cambios = []
     for g, fs in sorted(grupos.items()):
-        if origen_madurez(g) == "manual":
+        if origen_madurez(g) in ("manual", "pilar"):
             continue
         estado = madurez_clave(g)
         todo = _stats_vertical(fs)
@@ -5365,10 +5639,13 @@ def balance_4am() -> str:
         L.append("• Sin Cosecha cerrada en las últimas 24 h; el bankroll queda blindado en reserva.")
     L.append(f"• Bankroll: <b>${bankroll_actual():,.2f}</b> (inicio ${BANKROLL_USD:,.2f})")
     # (b) verticales en el disco acercándose a graduarse
-    grad = lineas_graduandose()
-    L += ["", f"🔍 <b>Laboratorio en el disco · camino a la Cosecha</b> ({MV_PROMO_N}+ señales, ROI y CLV positivos, "
-              f"{MV_PROMO_GANA_CIERRE:.0%}+ al cierre)"]
-    L += [f"• {x}" for x in grad] if grad else ["• Las verticales siguen sembrando muestra; aquí seguimos trabajando para que fluya."]
+    L.append(f"• {texto_escudo()}")
+    L += ["", f"⚖️ <b>Camino a la Cosecha</b> (Regla Maestra {RM_GANADAS} de {RM_VENTANA} con ROI y CLV positivos · "
+              f"graduación clásica {MV_PROMO_N}+ con {MV_PROMO_GANA_CIERRE:.0%}+ al cierre)"]
+    L += [f"• {x}" for x in lineas_progreso()]
+    comb = lineas_combinadas()
+    if comb:
+        L += ["", "🎯 <b>Combinadas en el disco</b>"] + [f"• {x}" for x in comb]
     # (c) lo que se movió esta noche
     cambios = lineas_aprendizaje()
     L += ["", "🗺️ <b>Promociones y pisos de esta noche</b>"] + ([f"• {x}" for x in cambios] if cambios else
@@ -5381,26 +5658,423 @@ def balance_4am() -> str:
 def aprendizaje_noche() -> list:
     """Se ejecuta en el cierre de las 4 AM; lo que cambió queda en el disco para La Voz de las 9 AM."""
     cambios = []
-    for f in (aplicar_pisos_auto, revisar_mapa_vivo, revisar_capa_e):
+    for f in (aplicar_pisos_auto, revisar_mapa_vivo, regla_maestra, revisar_capa_e):
         try:
             cambios += f()
         except Exception as e:
             print(f"[V3.9.8] {f.__name__}: {type(e).__name__}: {e}")
-    meta_set("aprendizaje_noche", json.dumps({"fecha": datetime.now(ET_TZ).strftime("%d/%m"), "cambios": cambios},
-                                             ensure_ascii=False))
+    try:
+        # V3.9.9: lo que la Regla Maestra movió durante el día también entra al balance
+        d = json.loads(meta_get("aprendizaje_dia") or "{}")
+        cambios = (d.get("cambios") or []) + cambios
+        meta_set("aprendizaje_dia", "{}")
+    except Exception:
+        pass
+    # V3.9.9: la fecha es la de la noche que se cierra (el cierre de las 4 AM del 11/12 habla del 10/12)
+    noche = (datetime.now(ET_TZ) - timedelta(days=1)).strftime("%d/%m")
+    meta_set("aprendizaje_noche", json.dumps({"fecha": noche, "cambios": cambios}, ensure_ascii=False))
     return cambios
 
 
-def lineas_aprendizaje() -> list:
+def lineas_aprendizaje(solo_cambios: bool = False) -> list:
     try:
         d = json.loads(meta_get("aprendizaje_noche") or "{}")
     except Exception:
         d = {}
     cambios = d.get("cambios") or []
+    if not cambios and solo_cambios:
+        return []
     if not cambios:
         return [f"Anoche ({d.get('fecha', '—')}) el mapa y los pisos se mantuvieron: ninguna vertical cumplió todavía "
                 f"las condiciones para moverse."] if d else []
     return cambios
+
+
+# =====================================================================
+# V3.9.9 ÉLITE — REGLA MAESTRA · COMBINADAS · FLUJO PURO (ideas de Sandy)
+#   Todo nace en silencio en /var/data/v2, se mide con resultado y CLV, sube a 💵 con 5 de 7
+#   y vuelve al disco con 2 fallos seguidos. Los Pilares Base (NCAAB|TOTALS, NCAAB|H2H) no bajan nunca.
+# =====================================================================
+MODULOS = {"COMB_CRUZADA": "🎯 Combinadas · Sinergia Cruzada", "COMB_INTERNA": "🎯 Combinadas · Sinergia Interna",
+           "FLUJO": "🌊 Canalizador de Flujo Puro"}
+
+
+def v399_migrate():
+    v36_exec("""CREATE TABLE IF NOT EXISTS combinadas (
+        id TEXT PRIMARY KEY, clave TEXT UNIQUE, created_utc TEXT, dia TEXT, tipo TEXT, piezas TEXT, detalle TEXT,
+        cuota REAL, p_ref REAL, roi REAL, primer_inicio TEXT, estado TEXT, stake_usd REAL DEFAULT 0, tg_msg_id INTEGER,
+        resultado TEXT, neto_u REAL, neto_usd REAL, clv_pct REAL, settled_utc TEXT)""")
+    v36_exec("""CREATE TABLE IF NOT EXISTS flujo (
+        sig TEXT PRIMARY KEY, created_utc TEXT, event_id TEXT, deporte TEXT, juego TEXT, commence_utc TEXT,
+        mercado TEXT, fam TEXT, seleccion TEXT, linea REAL, cuota REAL, p_ref REAL, roi REAL, dp REAL, fuente TEXT,
+        estado TEXT, stake_usd REAL DEFAULT 0, tg_msg_id INTEGER, resultado TEXT, neto_u REAL, neto_usd REAL,
+        settled_utc TEXT, clv_pct REAL, linea_cierre REAL, fuente_cierre TEXT, p_cierre_fair REAL, cuota_cierre REAL)""")
+
+
+def modulo_estado(nombre: str) -> str:
+    v = meta_get(f"modulo|{nombre}")
+    return v if v in ("COSECHA", "LABORATORIO") else "LABORATORIO"
+
+
+def _fila_rm(resultado, cuota, clv):
+    return {"resultado": resultado, "cuota_entrada": cuota, "clv": clv}
+
+
+def _rm_decidir(nombre: str, filas: list, estado: str, clave_estado: str, clave_subio: str):
+    """Aplica la Regla Maestra a una lista de cerradas en orden. Devuelve el texto del cambio o None."""
+    filas = [f for f in filas if f["resultado"] in ("GANADA", "PERDIDA", "PUSH")]
+    if estado != "COSECHA":
+        ult = filas[-RM_VENTANA:]
+        if len(ult) < RM_VENTANA:
+            return None
+        st = _stats_vertical(ult)
+        if st[1] >= RM_GANADAS and st[3] > 0 and st[4] is not None and st[4] > 0 and st[6] >= RM_MIN_CLV_N:
+            meta_set(clave_estado, "COSECHA")
+            meta_set(clave_subio, len(filas))
+            return f"🌾 <b>{esc(nombre)}</b> sube a 💵 Cosecha con la Regla Maestra: últimas {RM_VENTANA} {_txt_stats(st)}."
+        return None
+    desde = int(meta_get(clave_subio, "0") or 0)
+    tras = [f for f in filas[desde:] if f["resultado"] != "PUSH"]
+    cola = tras[-RM_FALLOS:]
+    if len(cola) == RM_FALLOS and all(f["resultado"] == "PERDIDA" for f in cola):
+        meta_set(clave_estado, "LABORATORIO")
+        meta_set(clave_subio, "0")
+        return (f"🔍 <b>{esc(nombre)}</b> descansa en el disco tras {RM_FALLOS} fallos seguidos; sigue midiéndose en "
+                f"silencio y vuelve sola con {RM_GANADAS} de {RM_VENTANA}.")
+    return None
+
+
+def _filas_modulo(nombre: str) -> list:
+    try:
+        if nombre == "FLUJO":
+            rows = v36_rows("SELECT resultado, cuota, clv_pct FROM flujo WHERE resultado IN ('GANADA','PERDIDA','PUSH') "
+                            "ORDER BY commence_utc, created_utc")
+        else:
+            tipo = "CRUZADA" if nombre == "COMB_CRUZADA" else "INTERNA"
+            rows = v36_rows("SELECT resultado, cuota, clv_pct FROM combinadas WHERE tipo = ? AND "
+                            "resultado IN ('GANADA','PERDIDA','PUSH') ORDER BY primer_inicio, created_utc", (tipo,))
+    except Exception:
+        return []
+    return [_fila_rm(r["resultado"], r["cuota"], r["clv_pct"]) for r in rows]
+
+
+def regla_maestra() -> list:
+    """V3.9.9 (idea de Sandy): 5 de 7 con ROI y CLV positivos → 💵; 2 fallos seguidos → descanso en el disco.
+    Gobierna todas las verticales menos los Pilares Base y lo que Sandy movió a mano, y también los módulos."""
+    if not REGLA_MAESTRA_ON:
+        return []
+    cambios = []
+    try:
+        filas = v36_rows("SELECT deporte, market_fam, cuota_entrada, resultado, commence_utc, "
+                         "COALESCE(clv_pct, clv_novig_pct) AS clv FROM signals "
+                         "WHERE resultado IN ('GANADA','PERDIDA','PUSH') ORDER BY commence_utc")
+    except Exception as e:
+        print(f"[REGLA MAESTRA] {type(e).__name__}: {e}")
+        filas = []
+    grupos = {}
+    for r in filas:
+        if r["market_fam"] in ("spreads", "totals", "h2h"):
+            grupos.setdefault(grupo_de(r["deporte"], r["market_fam"]), []).append(
+                _fila_rm(r["resultado"], r["cuota_entrada"], r["clv"]))
+    for g, fs in sorted(grupos.items()):
+        if origen_madurez(g) in ("manual", "pilar"):
+            continue
+        txt = _rm_decidir(g, fs, madurez_clave(g), f"madurez_auto|{g}", f"rm_subio|{g}")
+        if txt:
+            cambios.append(txt)
+    for nombre, titulo in MODULOS.items():
+        txt = _rm_decidir(titulo, _filas_modulo(nombre), modulo_estado(nombre), f"modulo|{nombre}", f"rm_subio_mod|{nombre}")
+        if txt:
+            cambios.append(txt)
+    return cambios
+
+
+def guardar_aprendizaje_extra(cambios: list):
+    """Lo que la Regla Maestra movió durante el día también aparece en el balance de las 4 AM."""
+    try:
+        d = json.loads(meta_get("aprendizaje_dia") or "{}")
+    except Exception:
+        d = {}
+    hoy = datetime.now(ET_TZ).strftime("%d/%m")
+    if d.get("fecha") != hoy:
+        d = {"fecha": hoy, "cambios": []}
+    d["cambios"] = (d.get("cambios") or []) + list(cambios)
+    meta_set("aprendizaje_dia", json.dumps(d, ensure_ascii=False))
+
+
+def _progreso_linea(nombre, fs, estado, origen) -> str:
+    icono = "🏛️" if origen == "pilar" else ("💵" if estado == "COSECHA" else "🔍")
+    ult = fs[-RM_VENTANA:]
+    st7 = _stats_vertical(ult) if ult else None
+    st = _stats_vertical(fs) if fs else None
+    partes = [f"{icono} <b>{esc(nombre)}</b>"]
+    if st7:
+        g7 = st7[1]
+        partes.append(f"últimas {len(ult)}: {g7}-{st7[2]} · {st7[3]:+.1%}"
+                      + (f" · CLV {st7[4] * 100:+.2f}%" if st7[4] is not None else " · CLV sin dato"))
+        if origen == "pilar":
+            partes.append("Pilar Base (no baja)")
+        elif estado != "COSECHA":
+            falta = []
+            if len(ult) < RM_VENTANA:
+                falta.append(f"{RM_VENTANA - len(ult)} cerradas más")
+            if g7 < RM_GANADAS:
+                falta.append(f"{RM_GANADAS - g7} ganadas más en la ventana")
+            if st7[3] <= 0:
+                falta.append("ROI positivo")
+            if st7[4] is None or st7[4] <= 0:
+                falta.append("CLV positivo")
+            partes.append("5 de 7: " + ("✅ lista" if not falta else "le falta " + ", ".join(falta)))
+        else:
+            partes.append(f"en 💵 · baja con {RM_FALLOS} fallos seguidos")
+    if st and origen not in ("pilar",):
+        partes.append(f"camino 30: {min(st[0], MV_PROMO_N)}/{MV_PROMO_N}")
+    return " · ".join(partes)
+
+
+def lineas_progreso(maximo: int = 12) -> list:
+    """Progreso de cada vertical y módulo hacia 5 de 7 (Regla Maestra) y hacia 30 (graduación clásica)."""
+    try:
+        filas = v36_rows("SELECT deporte, market_fam, cuota_entrada, resultado, commence_utc, "
+                         "COALESCE(clv_pct, clv_novig_pct) AS clv FROM signals "
+                         "WHERE resultado IN ('GANADA','PERDIDA','PUSH') ORDER BY commence_utc")
+    except Exception:
+        filas = []
+    grupos = {}
+    for r in filas:
+        if r["market_fam"] in ("spreads", "totals", "h2h"):
+            grupos.setdefault(grupo_de(r["deporte"], r["market_fam"]), []).append(
+                _fila_rm(r["resultado"], r["cuota_entrada"], r["clv"]))
+    orden = sorted(grupos.items(), key=lambda x: (x[0].upper() not in PILARES, -len(x[1])))
+    L = [_progreso_linea(g, fs, madurez_clave(g), origen_madurez(g)) for g, fs in orden[:maximo]]
+    for nombre, titulo in MODULOS.items():
+        fs = _filas_modulo(nombre)
+        if fs:
+            L.append(_progreso_linea(titulo, fs, modulo_estado(nombre), "modulo"))
+        else:
+            L.append(f"{'💵' if modulo_estado(nombre) == 'COSECHA' else '🔍'} <b>{titulo}</b> · incubando en silencio "
+                     f"(sin cerradas todavía)")
+    return L
+
+
+# ---------------- 🌊 Canalizador de Flujo Puro ----------------
+
+def registrar_flujo(sport, ev, mkey, fam, o, O, p_est, roi, dp, source, stake_f, now_utc):
+    """Guarda en silencio el movimiento afilado que Hard Rock todavía no siguió. Si el módulo ya está en 💵,
+    manda la alerta con el monto del Motor de Capital (sin duplicar una 💵 que ya salió para esa selección)."""
+    sig = f"flujo|{ev['id']}|{mkey}|{o['name']}|{o.get('point')}"
+    try:
+        n = v36_exec("""INSERT OR IGNORE INTO flujo (sig, created_utc, event_id, deporte, juego, commence_utc, mercado, fam,
+                        seleccion, linea, cuota, p_ref, roi, dp, fuente, estado) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     (sig, now_utc.isoformat(timespec="seconds"), ev["id"], sport, f"{ev['away_team']} @ {ev['home_team']}",
+                      ev["commence_time"], mkey, fam, o["name"], o.get("point"), round(O, 4), round(p_est, 4),
+                      round(roi, 4), round(dp, 4), source, modulo_estado("FLUJO")))
+    except Exception as e:
+        print(f"[FLUJO] {type(e).__name__}: {e}")
+        return
+    if not n:
+        return
+    agendar_cita("f", sig, sport, ev["id"], ev["commence_time"], mkey, fam, o["name"], o.get("point"), O)
+    if modulo_estado("FLUJO") != "COSECHA":
+        return
+    sig_normal = f"{ev['id']}|{mkey}|{o['name']}|{o.get('point')}|"
+    rec = EVENT_ALERTS.get(ev["id"]) or {}
+    if any(l.get("cosecha") and str(l.get("sig", "")).startswith(sig_normal) for l in rec.get("lados", [])):
+        return
+    usado = rec.get("tier_pct_sum", 0.0)
+    usd, pct, plano, motivo = motor_capital("micro", usado, stake_f, O, cosecha=True)
+    if motivo or usd <= 0:
+        return
+    linea_txt = "" if o.get("point") is None else (f" {o['point']:g}" if fam == "totals" else f" {o['point']:+g}")
+    etq_mercado = {"spreads": "SPREAD", "totals": "TOTALS", "h2h": "MONEYLINE"}.get(fam, mkey.upper())
+    com = parse_iso(ev["commence_time"])
+    msg = "\n".join([
+        f"<b>🌊 FLUJO PURO · {'🌱 MICRO' if plano else 'COSECHA'}</b>",
+        "💵 <b>COSECHA · INVERSIÓN VALIDADA</b> (módulo graduado con la Regla Maestra)",
+        f"🕒 <b>{hora_inicio_miami(com) if com else ''}</b>",
+        f"{icono_deporte(sport)} <b>{esc(liga_corta(sport))} · {esc(ev['away_team'])} @ {esc(ev['home_team'])}</b>",
+        f"🎯 <b>{etq_mercado} · {esc(o['name'])}{esc(linea_txt)} @ {dec_a_am(O)}</b> en Hard Rock",
+        f"💵 <b>Invertir: ${usd:,.2f} · {pct:.2%}</b>",
+        "",
+        f"• El precio afilado se movió {dp * 100:+.1f} pts a favor ({esc(source)}) y Hard Rock todavía no lo siguió.",
+        f"• ROI estimado {roi:+.1%} · {texto_escudo()}",
+    ])
+    mid = send_telegram_id(msg)
+    if mid:
+        v36_exec("UPDATE flujo SET stake_usd = ?, tg_msg_id = ?, estado = 'COSECHA' WHERE sig = ?", (usd, mid, sig))
+        rec = EVENT_ALERTS.setdefault(ev["id"], {"picks": [], "stake_sum": 0.0, "commence": com})
+        rec["tier_pct_sum"] = rec.get("tier_pct_sum", 0.0) + pct
+
+
+# ---------------- 🎯 Combinadas (Sinergia Interna y Cruzada) ----------------
+
+def _candidatas_combinada(now_utc: datetime) -> list:
+    """Piezas válidas de la jornada: 💵 Cosecha activa + candidatas élite de los Pilares Base (fuente afilada,
+    ventaja entre COMB_ROI_PIEZA_MIN y COMB_ROI_PIEZA_MAX)."""
+    desde = now_utc.isoformat(timespec="seconds")
+    hasta = (now_utc + timedelta(hours=HOURS_AHEAD)).isoformat(timespec="seconds")
+    try:
+        rows = v36_rows("""SELECT sig_id, rh_id, event_id, deporte, juego, commence_utc, market_fam, seleccion, linea,
+                           cuota_entrada, p_ref_entrada, roi_entrada, etiqueta, fuente, alt_delta FROM signals
+                           WHERE resultado IS NULL AND commence_utc > ? AND commence_utc <= ?""", (desde, hasta))
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        roi = float(r["roi_entrada"] or 0)
+        cos = r["etiqueta"] == ETQ_COSECHA
+        elite = (es_pilar(r["deporte"], r["market_fam"] or "") and COMB_ROI_PIEZA_MIN <= roi < COMB_ROI_PIEZA_MAX
+                 and not str(r["fuente"] or "").startswith("Consenso") and float(r["alt_delta"] or 0) <= ALT_MAX_COSECHA)
+        if (cos or elite) and r["p_ref_entrada"]:
+            out.append(r)
+    return sorted(out, key=lambda r: -float(r["roi_entrada"]))
+
+
+def _combo(piezas) -> tuple[float, float, float]:
+    cuota = math.prod(float(r["cuota_entrada"]) for r in piezas)
+    p = math.prod(float(r["p_ref_entrada"]) for r in piezas)
+    return cuota, p, p * cuota - 1.0
+
+
+def armar_combinadas(now_utc: datetime | None = None) -> int:
+    """V3.9.9 (idea de Sandy): empareja 2 o 3 piezas válidas, con el pago libre que dé la matemática.
+    · Cruzada: partidos distintos (probabilidad = producto; ventaja neta después del margen acumulado).
+    · Interna: mismo partido, un total con un mercado de equipo (cuota estimada: Hard Rock re-precia la combinada
+      del mismo juego, por eso se confirma en la app antes de invertir)."""
+    if not COMB_ON:
+        return 0
+    now_utc = now_utc or datetime.now(timezone.utc)
+    dia = now_utc.astimezone(ET_TZ).strftime("%Y-%m-%d")
+    try:
+        hechas_hoy = int(v36_rows("SELECT COUNT(*) AS c FROM combinadas WHERE dia = ?", (dia,))[0]["c"] or 0)
+        ya = {r["clave"] for r in v36_rows("SELECT clave FROM combinadas WHERE dia = ?", (dia,))}
+    except Exception:
+        return 0
+    cupo = COMB_MAX_DIA - hechas_hoy
+    if cupo <= 0:
+        return 0
+    cand = _candidatas_combinada(now_utc)[:8]
+    if len(cand) < 2:
+        return 0
+    import itertools
+    propuestas = []
+    for k in (2, 3):
+        for grupo in itertools.combinations(cand, k):
+            eventos = [r["event_id"] for r in grupo]
+            if len(set(eventos)) == k:
+                tipo = "CRUZADA"
+            elif k == 2 and len(set(eventos)) == 1 and \
+                    {("totals" if r["market_fam"] == "totals" else "equipo") for r in grupo} == {"totals", "equipo"}:
+                tipo = "INTERNA"
+            else:
+                continue
+            cuota, p, roi = _combo(grupo)
+            if roi <= 0:
+                continue
+            clave = "+".join(sorted(r["sig_id"] for r in grupo))
+            if clave in ya:
+                continue
+            propuestas.append((roi, tipo, grupo, cuota, p, clave))
+    propuestas.sort(key=lambda x: -x[0])
+    creadas = 0
+    for roi, tipo, grupo, cuota, p, clave in propuestas[:cupo]:
+        with ID_LOCK:
+            n = int(meta_get("comb_seq", "0") or 0) + 1
+            meta_set("comb_seq", n)
+        cid = f"C-{n:04d}"
+        primer = min(r["commence_utc"] for r in grupo)
+        detalle = [{"sig": r["sig_id"], "rh_id": r["rh_id"], "juego": r["juego"], "deporte": r["deporte"],
+                    "fam": r["market_fam"], "sel": _sel_txt(r["seleccion"], r["linea"], r["market_fam"]),
+                    "cuota": float(r["cuota_entrada"])} for r in grupo]
+        modulo = "COMB_CRUZADA" if tipo == "CRUZADA" else "COMB_INTERNA"
+        try:
+            v36_exec("""INSERT OR IGNORE INTO combinadas (id, clave, created_utc, dia, tipo, piezas, detalle, cuota, p_ref, roi,
+                        primer_inicio, estado) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     (cid, clave, now_utc.isoformat(timespec="seconds"), dia, tipo,
+                      json.dumps([r["sig_id"] for r in grupo]), json.dumps(detalle, ensure_ascii=False),
+                      round(cuota, 4), round(p, 4), round(roi, 4), primer, modulo_estado(modulo)))
+        except Exception as e:
+            print(f"[COMBINADAS] {type(e).__name__}: {e}")
+            continue
+        creadas += 1
+        ya.add(clave)
+        print(f"[COMBINADAS] {cid} {tipo} x{cuota:.2f} ROI {roi:+.1%} · " + " + ".join(d["sel"] for d in detalle))
+        if modulo_estado(modulo) == "COSECHA":
+            alertar_combinada(cid, tipo, detalle, cuota, p, roi, primer)
+    return creadas
+
+
+def alertar_combinada(cid, tipo, detalle, cuota, p, roi, primer):
+    _, _, kelly = calc_metrics_and_kelly(p, cuota, 0.0, 1.0, roi_floor=0.0)
+    usd, pct, plano, motivo = motor_capital("micro", 0.0, kelly, cuota, cosecha=True)
+    if motivo or usd <= 0:
+        print(f"[COMBINADAS] {cid} sin entrada: {motivo}")
+        return
+    com = parse_iso(primer)
+    L = [f"<b>🎯 COMBINADA · SINERGIA {tipo} · {len(detalle)} piezas · {cid}</b>",
+         "💵 <b>COSECHA · INVERSIÓN VALIDADA</b> (módulo graduado con la Regla Maestra)",
+         f"🕒 <b>Primer partido: {hora_inicio_miami(com) if com else ''}</b>"]
+    for i, d in enumerate(detalle, 1):
+        L.append(f"{i}) {icono_deporte(d['deporte'])} {esc(liga_corta(d['deporte']))} · {esc(d['juego'])} · "
+                 f"{d['fam'].upper()} {esc(d['sel'])} @ {dec_a_am(d['cuota'])}")
+    am = dec_a_am(cuota)
+    L += [f"🎯 <b>Cuota combinada x{cuota:.2f} ({am})</b> en Hard Rock"
+          + (" · <b>estimada: confirma el precio de la combinada del mismo juego en la app</b>" if tipo == "INTERNA" else ""),
+          f"💵 <b>Invertir: ${usd:,.2f} · {pct:.2%}</b>", "",
+          f"• Probabilidad combinada {p:.1%} · ROI estimado {roi:+.1%} · {texto_escudo()}"]
+    mid = send_telegram_id("\n".join(L))
+    if mid:
+        v36_exec("UPDATE combinadas SET stake_usd = ?, tg_msg_id = ?, estado = 'COSECHA' WHERE id = ?", (usd, mid, cid))
+
+
+def liquidar_combinadas(ahora: str) -> int:
+    try:
+        abiertas = v36_rows("SELECT * FROM combinadas WHERE resultado IS NULL")
+    except Exception:
+        return 0
+    n = 0
+    for c in abiertas:
+        sigs = json.loads(c["piezas"] or "[]")
+        if not sigs:
+            continue
+        filas = v36_rows(f"SELECT sig_id, resultado, cuota_entrada, COALESCE(clv_pct, clv_novig_pct) AS clv FROM signals "
+                         f"WHERE sig_id IN ({','.join('?' * len(sigs))})", tuple(sigs))
+        res = [r["resultado"] for r in filas]
+        if any(x == "PERDIDA" for x in res):
+            final = "PERDIDA"
+        elif len(filas) < len(sigs) or any(x is None for x in res):
+            continue
+        elif any(x not in ("GANADA", "PUSH") for x in res):
+            final = "SIN DATO"
+        elif all(x == "PUSH" for x in res):
+            final = "PUSH"
+        else:
+            final = "GANADA"
+        cuota_ef = math.prod(float(r["cuota_entrada"]) for r in filas if r["resultado"] == "GANADA") or 1.0
+        k_ = (cuota_ef - 1.0) if final == "GANADA" else (-1.0 if final == "PERDIDA" else 0.0)
+        clvs = [float(r["clv"]) for r in filas if r["clv"] is not None]
+        st_ = float(c["stake_usd"] or 0.0)
+        v36_exec("UPDATE combinadas SET resultado = ?, neto_u = ?, neto_usd = ?, clv_pct = ?, settled_utc = ? WHERE id = ?",
+                 (final, round(k_, 3), round(st_ * k_, 2), statistics.mean(clvs) if clvs else None, ahora, c["id"]))
+        n += 1
+    return n
+
+
+def lineas_combinadas() -> list:
+    L = []
+    try:
+        for tipo in ("CRUZADA", "INTERNA"):
+            filas = v36_rows("SELECT resultado, cuota, clv_pct FROM combinadas WHERE tipo = ? AND "
+                             "resultado IN ('GANADA','PERDIDA','PUSH')", (tipo,))
+            ab = v36_rows("SELECT COUNT(*) AS c FROM combinadas WHERE tipo = ? AND resultado IS NULL", (tipo,))[0]["c"]
+            st = _stats_vertical([_fila_rm(r["resultado"], r["cuota"], r["clv_pct"]) for r in filas])
+            mod = "COMB_CRUZADA" if tipo == "CRUZADA" else "COMB_INTERNA"
+            estado = "💵 en Cosecha" if modulo_estado(mod) == "COSECHA" else "🔍 incubando en silencio"
+            L.append(f"Sinergia {tipo.title()} ({estado}): " + (_txt_stats(st) if st else "sin cerradas")
+                     + f" · abiertas {ab}")
+    except Exception:
+        pass
+    return L
 
 
 def manejar_comando(texto: str):
@@ -5442,6 +6116,14 @@ def manejar_comando(texto: str):
                          else "llegan 💵 y 🔍.") + "\nCambiar: /silencio on · /silencio off")
     elif cmd == "/balance":
         enviar_largo(balance_4am())
+    elif cmd == "/regla":
+        enviar_largo(f"⚖️ <b>REGLA MAESTRA · progreso</b> (sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallos)\n"
+                     + "\n".join(f"• {x}" for x in lineas_progreso(20)))
+    elif cmd == "/combinadas":
+        enviar_largo("🎯 <b>COMBINADAS</b>\n" + "\n".join(f"• {x}" for x in (lineas_combinadas() or ["sin datos todavía"])))
+    elif cmd == "/escudo":
+        br, pico, dd = curva_bankroll()
+        send_telegram(f"{texto_escudo()}\n• Bankroll ${br:,.2f} · pico ${pico:,.2f} · {dd:.1%} bajo el pico")
     elif cmd == "/capae":
         enviar_largo("🧭 <b>CAPA E · ¿Quién gana y quién pierde?</b>\n" + "\n".join(f"• {x}" for x in lineas_capa_e()))
     elif cmd in ("/ayuda", "/start"):
@@ -5454,7 +6136,9 @@ def manejar_comando(texto: str):
                       "/auto LIGA MERCADO — la devuelve al mapa vivo automático\n"
                       "/capae — cómo va la Capa E (¿Quién gana y quién pierde?)\n"
                       "/balance — balance integral del ecosistema (el mismo de las 4 AM)\n"
-                      "/silencio on|off — Laboratorio silencioso (solo llega la 💵 Cosecha)")
+                      "/silencio on|off — Laboratorio silencioso (solo llega la 💵 Cosecha)\n"
+                      "/regla — progreso de cada vertical y módulo hacia 5 de 7\n"
+                      "/combinadas — récord de las combinadas · /escudo — estado del Escudo de Ganancias")
 
 
 def tareas_fondo():
@@ -5575,8 +6259,8 @@ def run_cycle(quota_alerted: dict) -> int:
                     next_gap = PEAK_INTERVAL
                 elif mode_label == "AHORRO" and hrs_to_next > TURBO_HORIZON_H:
                     next_gap = QUIET_INTERVAL
-                elif hrs_to_next <= 2.0:
-                    next_gap = min(CHECK_INTERVAL, 900) if mode_label == "TURBO" else CHECK_INTERVAL
+                elif hrs_to_next <= PRE_PARTIDO_H:
+                    next_gap = PEAK_INTERVAL          # V3.9.9: ventana previa al partido siempre a ritmo turbo
                 elif hrs_to_next <= 6.0:
                     next_gap = max(CHECK_INTERVAL, 1800)
                 else:
@@ -5597,6 +6281,10 @@ def run_cycle(quota_alerted: dict) -> int:
 
     quota_alerted["sent"] = False
 
+    try:
+        armar_combinadas()                    # V3.9.9: combinadas de la jornada (silencio hasta graduarse)
+    except Exception as e:
+        print(f"[COMBINADAS] {type(e).__name__}: {e}")
     visibles = [x for x in cycle_hits if not x.get("silencio")]     # V3.9.8: el resumen solo habla de lo que llegó
     if visibles:
         send_telegram(format_cycle_summary(visibles, mode_label))
@@ -5605,6 +6293,8 @@ def run_cycle(quota_alerted: dict) -> int:
 
     if mode_label == "TURBO" and not has_near_game:
         wait = CHECK_INTERVAL
+    elif mode_label == "NORMAL" and has_near_game:
+        wait = PEAK_INTERVAL                  # V3.9.9: hay partido cerca → ciclo de 8 min aunque no sea hora pico
     else:
         wait = base_wait
 
@@ -5616,7 +6306,8 @@ def run_cycle(quota_alerted: dict) -> int:
         f"Alertas: {STATE['alerts_sent']} (Alt: {STATE['alt_line_alerts']} | Vetadas RAG: {STATE['rag_blocked']}) | "
         f"CLV cerrados: {STATE['clv_captured']} (Prom: {STATE['clv_avg_pct']:+.2f}%) | "
         f"Casi: {STATE['near_misses']} | Viejas: {STATE['stale_rejected']} | Desfase: {STATE['skew_rejected']} | "
-        f"Dispersión: {STATE['dispersion_rejected']} | Mismo mercado: {STATE['same_market_blocked']} | Saltados gratis: {STATE['sports_skipped_free']}"
+        f"Dispersión: {STATE['dispersion_rejected']} | Mismo mercado: {STATE['same_market_blocked']} | Saltados gratis: {STATE['sports_skipped_free']} | "
+        f"Capa B: {capa_b_usadas_hoy()}/{CAPA_B_MAX_DIA}"
     )
     return wait
 
@@ -5642,15 +6333,33 @@ def scanner_loop():
         v393_migrate()
         v395_migrate()
         v398_migrate()
+        v399_migrate()
         registrar_arranque()
     except Exception as e:
         print(f"[V3.6] migración: {type(e).__name__}: {e}")
     rehydrate_memory_from_db()
+    try:
+        # V3.9.9 (idea de Sandy): la Regla Maestra se aplica de inmediato sobre todo lo cerrado en /var/data/v2
+        avisos = regla_maestra()
+        if avisos:
+            guardar_aprendizaje_extra(avisos)
+            enviar_largo("⚖️ <b>REGLA MAESTRA · revisión retroactiva del disco</b>\n" + "\n".join(f"• {x}" for x in avisos))
+        else:
+            print("[REGLA MAESTRA] revisión retroactiva: ninguna vertical cumple 5 de 7 todavía.")
+    except Exception as e:
+        print(f"[REGLA MAESTRA] arranque: {type(e).__name__}: {e}")
     iniciar_capa_b()
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.9.8 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V3.9.9 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES))} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
+        f"(sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallos) · /regla\n"
+        f"💰 Motor de Capital: Kelly del núcleo × cuota · {texto_escudo()} · ${PISO_PLANO_USD:,.2f} plano MICRO con Kelly ≥ "
+        f"${PISO_PLANO_KELLY_USD:,.2f} mientras el bankroll sea menor de ${PISO_PLANO_HASTA:,.0f}\n"
+        f"🎯 Combinadas: <b>{'ON' if COMB_ON else 'OFF'}</b> (Cruzada {modulo_estado('COMB_CRUZADA')} · Interna "
+        f"{modulo_estado('COMB_INTERNA')}) · 🌊 Flujo Puro: <b>{'ON' if FLUJO_ON else 'OFF'}</b> ({modulo_estado('FLUJO')}) · "
+        f"NCAAB|H2H por calidad de precio: <b>{'ON' if H2H_LIBRE_ON else 'OFF'}</b>\n"
         f"Bankroll: <b>${bankroll_actual():,.2f}</b> (inicio ${BANKROLL_USD:,.2f}) · Micro {TIER_STAKE_PCT['micro']:.1%} · Base {TIER_STAKE_PCT['base']:.1%} · Alto/Élite {TIER_STAKE_PCT['alto']:.1%} · tope {MAX_EVENT_PCT:.0%} por partido\n"
         f"💵 Cosecha: 2.5%–4.9% · 5%+ → 🔍 con lado contrario en sombra · ML menor de +150 · sin spreads underdog ni de {SPREAD_MAX_COSECHA:g}+ · tope firme {MAX_EVENT_PCT:.0%} por partido (solo dinero real)\n"
         f"Alertas: 5 líneas para ejecutar + ID consecutivo (las actualizaciones responden a la señal original) · CSV con CLV cada noche · Kelly guía hasta {CAL_VIVO_MIN} cierres en vivo por grupo, luego mezcla por confianza (inversión mínima ${MIN_INVERSION_USD:,.2f}) · freno {FRENO_DD:.0%}\n"
