@@ -1,4 +1,32 @@
 """
+V4.0 ÉLITE (12 dic 2026) — 🧮 Motor de crecimiento compuesto (decisión de Sandy), sobre la V3.9.9.4:
+1) Medio Kelly Dinámico: f_i = min(0.05, 0.50 · s_v · f_kelly), siempre sobre el bankroll vivo. La probabilidad se
+   ancla a la referencia afilada del momento: p = p_sharp_now + clip(λ · (p_modelo − p_sharp_now), 0, tope_CLV), con
+   tope_CLV = CLV histórico de la vertical (en probabilidad) y nunca más de V4_CLV_CAP_MAX. El 5% se aplica al final.
+2) Régimen Estacional Bayesiano: cada vertical vive en una Beta con olvido exponencial γ = 0.97. Su percentil 20 se
+   compara contra el equilibrio de cada posición (1 / cuota decimal). Percentil 20 ≤ equilibrio → s_v = 0 y la
+   vertical hiberna en /var/data/v2 hasta recuperar tracción. Reemplaza el corte de 1 fallo y el mapa de madurez
+   para las verticales (lo que Sandy movió a mano con /laboratorio sigue mandando). Los módulos siguen con su Regla.
+3) Rotación uniforme: PILARES vacío por defecto (todas las verticales bajo el mismo motor Bayesiano).
+4) Intactos: piso $1.00, escalones de $0.25, techo 5% por posición, exposición simultánea 20%, compuerta Alt-Line
+   hasta 2.5 pts, Biblioteca, spread underdog, correlación, Llave 2 y freno del 10%.
+V3.9.9.4 (12 dic 2026) — rotación estacional pura (decisión de Sandy): PILARES vacío por defecto. NCAAB|TOTALS y
+NCAAB|H2H también hibernan al primer fallo y regresan a 💵 al 5% con 5 de 7. Sus reglas de entrada (el ROI del núcleo
+sin recorte de calibración, sin pausa por categoría, piezas élite de combinadas) siguen igual a través de NUCLEO_GRUPOS.
+V3.9.9.3 (12 dic 2026) — 🌱 Rotación Estacional al 5% (decisión de Sandy), sobre la V3.9.9.2:
+1) Stake operativo fijo en 💵: 5.0% del bankroll actual, en escalones de $0.25 (piso $1.00). El techo del Escudo y el
+   tope por partido suben a 5.0% para que entre el disparo completo. Kelly ≥ $0.50 sigue siendo la puerta de entrada.
+2) Hibernación con 1 fallo: una vertical o módulo en 💵 que falla baja de inmediato a 🔍 en /var/data/v2 (sin dinero
+   real) y vuelve sola a 💵 al 5.0% cuando recupera su primavera (5 de 7). Los Pilares Base mantienen su regla.
+3) Tope de exposición simultánea: 20% del bankroll en jugadas 💵 abiertas (máximo 4 disparos del 5% a la vez).
+V3.9.9.2 (12 dic 2026) — decisiones de Sandy tras la radiografía del Laboratorio (87 señales, 48-39):
+1) 📐 Compuerta Alt-Line: las alternativas NCAAB (TOTALS y SPREADS) entran a 💵 hasta Δ 2.5 pts, gobernadas por la
+   Regla Maestra como módulo propio (sube con 5 de 7 con ROI y CLV positivos, descansa con 2 fallos seguidos).
+   Con la compuerta abierta ya no esperan las 50 confirmaciones del tope Micro: el monto lo pone el Kelly del núcleo.
+   Δ > 2.5 sigue en 🔍. Biblioteca, spread underdog, correlación y Llave 2 quedan intactos.
+2) 💰 Kelly del núcleo como motor oficial del monto en 💵: monto = Kelly del núcleo (con el techo del Escudo y el
+   tope del partido), en escalones de $0.25 y con piso coherente de $1.00. Con bankroll chico todo entra a $1.00 y,
+   cuando Kelly pide más, la diferencia de peso aparece sola ($1.25, $1.50…).
 V3.9.9.1 (11 dic 2026) — auditoría de RAM (ideas de Sandy): gc.collect() al cierre de cada ciclo · topes fijos a los
 cachés en memoria (todo lo acumulado vive en /var/data/v2) · las respuestas grandes de The Odds API se sueltan apenas
 se procesan · "RAM: XX MB" junto a "Capa B: X/150" en cada ciclo del log · arranque solo con la Regla Maestra 5 de 7.
@@ -136,21 +164,42 @@ CAPA_E_MARGEN = float(os.getenv("CAPA_E_MARGEN", "0.03"))            # como filt
 LAB_SILENCIOSO_DEF = os.getenv("LAB_SILENCIOSO", "true").lower() == "true"
 
 # V3.9.9 · Pilares Base y Regla Maestra (ideas de Sandy)
-PILARES = {p.strip().upper() for p in os.getenv("PILARES", "NCAAB|TOTALS,NCAAB|H2H").split(",") if p.strip()}
+# V3.9.9.4: PILARES vacío por defecto → todas las verticales siguen la Rotación Estacional (1 fallo hiberna, 5 de 7 regresa)
+PILARES = {p.strip().upper() for p in os.getenv("PILARES", "").split(",") if p.strip()}
+# V3.9.9.4: grupos cuyas reglas de ENTRADA se conservan (ROI del núcleo sin recorte de calibración, sin pausa por categoría)
+NUCLEO_GRUPOS = {p.strip().upper() for p in os.getenv("NUCLEO_GRUPOS", "NCAAB|TOTALS,NCAAB|H2H").split(",") if p.strip()}
 REGLA_MAESTRA_ON = os.getenv("REGLA_MAESTRA", "true").lower() == "true"
 RM_VENTANA = int(os.getenv("RM_VENTANA", "7"))          # últimas N cerradas
 RM_GANADAS = int(os.getenv("RM_GANADAS", "5"))          # ganadas dentro de la ventana para subir
-RM_FALLOS = int(os.getenv("RM_FALLOS", "2"))            # fallos seguidos para volver al disco
+RM_FALLOS = int(os.getenv("RM_FALLOS", "1"))            # V3.9.9.3: 1 fallo → hiberna en el disco (Rotación Estacional)
 RM_MIN_CLV_N = int(os.getenv("RM_MIN_CLV_N", "3"))      # mínimo de cierres medidos dentro de la ventana
 # V3.9.9 · Motor de Capital
 KELLY_NUCLEO = os.getenv("KELLY_NUCLEO", "true").lower() == "true"        # el Kelly del núcleo decide el monto
 NUCLEO_MANDA_ENTRADA = os.getenv("NUCLEO_MANDA_ENTRADA", "true").lower() == "true"  # sin recorte de calibración en pilares
 ESCUDO_ON = os.getenv("ESCUDO", "true").lower() == "true"
-ESCUDO_TECHOS = [float(x) for x in os.getenv("ESCUDO_TECHOS", "0.01,0.025,0.05").split(",")]
+ESCUDO_TECHOS = [float(x) for x in os.getenv("ESCUDO_TECHOS", "0.05,0.05,0.05").split(",")]   # V3.9.9.3: techo 5%
 ESCUDO_RETROCESO = float(os.getenv("ESCUDO_RETROCESO", "0.05"))           # 5% bajo el pico máximo → piso
 PISO_PLANO_USD = float(os.getenv("PISO_PLANO_USD", "1.00"))                # entrada plana mientras el bankroll es chico
 PISO_PLANO_KELLY_USD = float(os.getenv("PISO_PLANO_KELLY_USD", "0.50"))    # Kelly del núcleo mínimo para entrar
 PISO_PLANO_HASTA = float(os.getenv("PISO_PLANO_HASTA", "200"))             # la regla del $1 plano aplica hasta este bankroll
+# V3.9.9.2 · Kelly del núcleo como motor oficial del monto (decisión de Sandy, 12 dic)
+KELLY_PROPORCIONAL = os.getenv("KELLY_PROPORCIONAL", "true").lower() == "true"  # monto = Kelly del núcleo con piso
+MONTO_ESCALON_USD = float(os.getenv("MONTO_ESCALON_USD", "0.25"))          # el monto se redondea en escalones de $0.25
+# V3.9.9.3 · 🌱 Rotación Estacional (decisión de Sandy, 12 dic)
+STAKE_FIJO_ON = os.getenv("STAKE_FIJO", "false").lower() == "true"         # V4.0: reemplazado por el Medio Kelly Dinámico
+STAKE_FIJO_PCT = float(os.getenv("STAKE_FIJO_PCT", "0.05"))                # 5.0% del bankroll actual
+EXPOSICION_MAX_PCT = float(os.getenv("EXPOSICION_MAX_PCT", "0.20"))        # 20% del bankroll en 💵 abiertas a la vez
+# V4.0 · 🧮 Motor de crecimiento compuesto (todo configurable desde Render)
+MOTOR_V4 = os.getenv("MOTOR_V4", "true").lower() == "true"
+V4_FRACCION_KELLY = float(os.getenv("V4_FRACCION_KELLY", "0.50"))          # medio Kelly
+V4_TECHO_POS = float(os.getenv("V4_TECHO_POS", "0.05"))                    # min(0.05, …) al final
+V4_LAMBDA = float(os.getenv("V4_LAMBDA", "0.50"))                          # λ: cuánto de la ventaja del modelo se suma
+V4_CLV_CAP_MAX = float(os.getenv("V4_CLV_CAP_MAX", "0.03"))                # tope absoluto del ajuste (3 pts de probabilidad)
+V4_GAMMA = float(os.getenv("V4_GAMMA", "0.97"))                            # olvido exponencial por vertical
+V4_PERCENTIL = float(os.getenv("V4_PERCENTIL", "0.20"))                    # percentil de la Beta contra el equilibrio
+V4_SV_ESCALA = float(os.getenv("V4_SV_ESCALA", "0.03"))                    # margen sobre el equilibrio para s_v = 1
+V4_PRIOR_A = float(os.getenv("V4_PRIOR_A", "1.0"))                         # Beta(1,1) de partida
+V4_PRIOR_B = float(os.getenv("V4_PRIOR_B", "1.0"))
 # V3.9.9 · NCAAB|H2H por calidad de precio
 H2H_LIBRE_ON = os.getenv("H2H_LIBRE", "true").lower() == "true"
 H2H_LIBRE_ROI_MAX = float(os.getenv("H2H_LIBRE_ROI_MAX", "0.18"))
@@ -470,7 +519,7 @@ PUSH_PROB_TOTAL = float(os.getenv("PUSH_PROB_TOTAL", "0.040"))
 BANKROLL = float(os.getenv("BANKROLL", "0"))
 KELLY_FRACTION = float(os.getenv("KELLY_FRACTION", "0.25"))
 MAX_STAKE_PCT = float(os.getenv("MAX_STAKE_PCT", "0.02"))
-MAX_EVENT_PCT = float(os.getenv("MAX_EVENT_PCT", "0.03"))
+MAX_EVENT_PCT = float(os.getenv("MAX_EVENT_PCT", "0.05"))   # V3.9.9.3: 5% por partido (Rotación Estacional)
 MAX_TOTAL_PCT = float(os.getenv("MAX_TOTAL_PCT", "0.10"))
 
 # --- PARÁMETROS CLV + KELLY DINÁMICO ---
@@ -502,7 +551,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V3.9.9.1-ELITE",
+    "version": "V4.0-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -1910,7 +1959,11 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             used_tier = (ev_rec_existing or {}).get("tier_pct_sum", 0.0) if ev_rec_existing else 0.0
             tier_monto = tier_code
             alt_tope = False
-            if etiqueta == ETQ_COSECHA and alt_delta > 0 and not alt_confirmada(fam)[0]:
+            if etiqueta == ETQ_COSECHA and alt_delta > 0 and compuerta_alt_abierta():
+                # V3.9.9.2: compuerta abierta → sin tope Micro; el monto lo pone el Kelly del núcleo
+                notas.append(f"📐 Compuerta Alt-Line abierta (Regla Maestra {RM_GANADAS} de {RM_VENTANA}): "
+                             f"sin tope Micro, monto con el Kelly del núcleo.")
+            elif etiqueta == ETQ_COSECHA and alt_delta > 0 and not alt_confirmada(fam)[0]:
                 tier_monto, alt_tope = "micro", True
                 notas.append(f"📐 Alternativa en 💵 con tope Micro hasta que la Capa D la confirme en vivo "
                              f"({alt_confirmada(fam)[1]}/{ALT_CONFIRMA_N}).")
@@ -1940,14 +1993,31 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 stake_usd = float(original["stake_usd"] or 0.0)
                 stake_tier_pct = float(original["stake_tier_pct"] or 0.0)
             else:
+                f_v4 = txt_v4 = motivo_v4 = None
+                if MOTOR_V4 and etiqueta == ETQ_COSECHA:
+                    f_v4, txt_v4, motivo_v4 = v4_fraccion(sport, fam, p_est, p_cal, O, q_push)
                 stake_usd, stake_tier_pct, monto_plano, motivo_motor = motor_capital(
-                    tier_monto, used_tier, kelly_monto, O, cosecha=(etiqueta == ETQ_COSECHA))
+                    tier_monto, used_tier, kelly_monto, O, cosecha=(etiqueta == ETQ_COSECHA), f_v4=f_v4, motivo_v4=motivo_v4)
+                if txt_v4:
+                    notas.append(txt_v4)
                 if etiqueta == ETQ_COSECHA and motivo_motor:
                     # V3.9.9: el Kelly del núcleo no llega al piso de entrada → se mide en 🔍
                     etiqueta, motivo_etq = ETQ_CALIB, motivo_motor
+                elif etiqueta == ETQ_COSECHA and MOTOR_V4:
+                    notas.append(f"💰 Entrada ${stake_usd:,.2f} (escalones de ${MONTO_ESCALON_USD:,.2f}, piso ${PISO_PLANO_USD:,.2f}, "
+                                 f"techo {V4_TECHO_POS:.0%}) · en juego ${exposicion_abierta_usd():,.2f} de "
+                                 f"${bankroll_actual() * EXPOSICION_MAX_PCT:,.2f} ({EXPOSICION_MAX_PCT:.0%})")
                 elif etiqueta == ETQ_COSECHA and monto_plano:
                     notas.append(f"💰 Piso plano: Kelly del núcleo ${bankroll_actual() * kelly_monto * factor_cuota(O):,.2f} "
                                  f"(≥ ${PISO_PLANO_KELLY_USD:,.2f}) → entrada de ${PISO_PLANO_USD:,.2f} como MICRO · "
+                                 f"{texto_escudo()}")
+                elif etiqueta == ETQ_COSECHA and STAKE_FIJO_ON:
+                    notas.append(f"🌱 Rotación Estacional: stake fijo {STAKE_FIJO_PCT:.1%} del bankroll → ${stake_usd:,.2f} · "
+                                 f"en juego ${exposicion_abierta_usd():,.2f} de ${bankroll_actual() * EXPOSICION_MAX_PCT:,.2f} "
+                                 f"({EXPOSICION_MAX_PCT:.0%})")
+                elif etiqueta == ETQ_COSECHA and KELLY_PROPORCIONAL and bankroll_actual() < PISO_PLANO_HASTA:
+                    notas.append(f"💰 Kelly del núcleo ${bankroll_actual() * kelly_monto * factor_cuota(O):,.2f} → entrada de "
+                                 f"${stake_usd:,.2f} (escalones de ${MONTO_ESCALON_USD:,.2f}, piso ${PISO_PLANO_USD:,.2f}) · "
                                  f"{texto_escudo()}")
                 elif etiqueta == ETQ_COSECHA:
                     notas.append(f"💰 Motor de Capital: Kelly del núcleo × cuota {factor_cuota(O):.2f} · {texto_escudo()}")
@@ -2422,8 +2492,8 @@ def evaluar_categorias():
     unidad = BANKROLL_USD * 0.01 or 1.0
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     for cat, filas in grupos.items():
-        if "|".join(cat.split("|")[:2]).upper() in PILARES:
-            continue                         # V3.9.9: los Pilares Base no se pausan por categoría
+        if "|".join(cat.split("|")[:2]).upper() in (PILARES | NUCLEO_GRUPOS):
+            continue                         # V3.9.9 / V3.9.9.4: los grupos del núcleo no se pausan por categoría
         n = len(filas)
         clvs = [float(r["clv"]) for r in filas if r["clv"] is not None]
         clv = statistics.mean(clvs) if clvs else None
@@ -3070,6 +3140,11 @@ def bloqueo_perfil(fam: str, O: float, roi: float, linea, sin_trampa: bool = Fal
     return None
 
 
+def es_nucleo(sport: str, fam: str) -> bool:
+    """V3.9.9.4: NCAAB|TOTALS y NCAAB|H2H conservan sus reglas de entrada aunque ya no sean Pilares Base."""
+    return bool(sport) and grupo_de(sport, fam).upper() in (PILARES | NUCLEO_GRUPOS)
+
+
 def es_pilar(sport: str, fam: str) -> bool:
     """V3.9.9: NCAAB|TOTALS y NCAAB|H2H son Pilares Base: nunca bajan a 🔍 por varianza corta."""
     return bool(sport) and grupo_de(sport, fam).upper() in PILARES
@@ -3090,8 +3165,10 @@ def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", 
     motivo_perfil = bloqueo_perfil(fam, O, roi, linea, sin_trampa=h2h_libre)
     if motivo_perfil:
         return ETQ_CALIB, motivo_perfil
+    # V3.9.9.2: con la 📐 Compuerta Alt-Line abierta, el tope de Δ sube a ALT_MAX_COMPUERTA (2.5 pts)
+    alt_max = ALT_MAX_COMPUERTA if compuerta_alt_abierta() else ALT_MAX_COSECHA
     if alt_delta > 0 and not (ALT_COSECHA_ON and sport == "basketball_ncaab" and fam in ("totals", "spreads")
-                              and alt_delta <= ALT_MAX_COSECHA):
+                              and alt_delta <= alt_max):
         return ETQ_CALIB, "línea alternativa (proyectada)"
     if es_spread_grande(fam, linea, source):
         return ETQ_CALIB, MOTIVO_SPREAD20
@@ -3103,14 +3180,17 @@ def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", 
     if not (piso <= roi < techo_roi):
         return ETQ_CALIB, f"ventaja fuera del rango {piso:.1%}–{techo_roi - 0.001:.1%}"
     # V3.9.9: en los Pilares manda el ROI del núcleo (estiman casi exacto); la calibración no recorta la entrada
-    if roi_cal is not None and roi_cal < piso and not (NUCLEO_MANDA_ENTRADA and es_pilar(sport, fam)):
+    if roi_cal is not None and roi_cal < piso and not (NUCLEO_MANDA_ENTRADA and es_nucleo(sport, fam)):
         return ETQ_CALIB, f"la calibración baja la ventaja a {roi_cal:+.1%}"
-    if categoria_estado(categoria) == "calibracion" and not es_pilar(sport, fam):
+    if categoria_estado(categoria) == "calibracion" and not es_nucleo(sport, fam):
         return ETQ_CALIB, f"categoría {categoria} en laboratorio"
-    if sport and madurez_de(sport, fam) != "COSECHA":
+    if sport and MOTOR_V4:
+        if meta_get(f"madurez|{grupo_de(sport, fam)}") == "LABORATORIO":
+            return ETQ_CALIB, f"vertical {grupo_de(sport, fam)} en 🔍 por decisión de Sandy (/laboratorio)"
+    elif sport and madurez_de(sport, fam) != "COSECHA":
         return ETQ_CALIB, f"vertical {grupo_de(sport, fam)} en 🔍 laboratorio (mapa de madurez)"
     if alt_delta > 0:
-        return ETQ_COSECHA, MOTIVO_ALT39
+        return ETQ_COSECHA, (MOTIVO_ALT_COMPUERTA if compuerta_alt_abierta() else MOTIVO_ALT39)
     if h2h_libre and roi >= ROI_TRAMPA_MIN:
         return ETQ_COSECHA, "NCAAB|H2H 5%+ con precio afilado y fresco (V3.9.9)"
     return ETQ_COSECHA, "cumple todas las condiciones"
@@ -3206,7 +3286,7 @@ def texto_escudo() -> str:
     return f"🛡️ Escudo: techo {techo:.1%} (escalón {n + 1}/{len(ESCUDO_TECHOS)} · {motivo})"
 
 
-def motor_capital(tier_code, used_tier_pct, kelly_pct, O, cosecha: bool = False):
+def motor_capital(tier_code, used_tier_pct, kelly_pct, O, cosecha: bool = False, f_v4=None, motivo_v4=None):
     """V3.9.9: devuelve (usd, pct, entrada_plana, motivo_para_laboratorio).
     · El Kelly del núcleo, ajustado por cuota, propone el monto; el Escudo pone el techo; el tope del partido manda.
     · Mientras el bankroll es chico (< PISO_PLANO_HASTA): Kelly ≥ $0.50 → $1.00 plano (MICRO); por debajo → 🔍."""
@@ -3218,10 +3298,56 @@ def motor_capital(tier_code, used_tier_pct, kelly_pct, O, cosecha: bool = False)
         return 0.0, 0.0, False, None
     libre = max(0.0, MAX_EVENT_PCT - used_tier_pct)
     k = max(0.0, kelly_pct) * factor_cuota(O) * freno_factor()
+    if cosecha and MOTOR_V4:
+        # V4.0: Medio Kelly Dinámico sobre el bankroll vivo. Sin f_v4 (combinadas, flujo): medio Kelly desde su 0.25x
+        if f_v4 is None:
+            f_v4 = max(0.0, kelly_pct) * (V4_FRACCION_KELLY / 0.25) * freno_factor()
+        f = min(V4_TECHO_POS, max(0.0, f_v4))
+        if f <= 0:
+            return 0.0, 0.0, False, (motivo_v4 or "🧮 Motor V4: sin ventaja para invertir")
+        if br * f < PISO_PLANO_KELLY_USD - 1e-9:
+            return 0.0, 0.0, False, (f"🧮 Motor V4: medio Kelly ${br * f:,.2f} por debajo del piso de entrada "
+                                     f"${PISO_PLANO_KELLY_USD:,.2f}")
+        paso = MONTO_ESCALON_USD if MONTO_ESCALON_USD > 0 else 0.01
+        usd = max(PISO_PLANO_USD, math.floor(br * f / paso + 1e-9) * paso)
+        usd_libre = math.floor(br * libre * 100 + 1e-6) / 100
+        if usd > usd_libre + 1e-9:
+            usd = math.floor(usd_libre / paso + 1e-9) * paso
+            if usd < PISO_PLANO_USD - 1e-9:
+                return 0.0, 0.0, False, (f"tope del {MAX_EVENT_PCT:.0%} del partido alcanzado "
+                                         f"(ya invertido {used_tier_pct:.2%} del bankroll)")
+        expuesto = exposicion_abierta_usd()
+        if expuesto + usd > br * EXPOSICION_MAX_PCT + 1e-9:
+            return 0.0, 0.0, False, (f"tope de exposición simultánea del {EXPOSICION_MAX_PCT:.0%} alcanzado "
+                                     f"(${expuesto:,.2f} ya en juego de ${br * EXPOSICION_MAX_PCT:,.2f})")
+        usd = round(usd, 2)
+        return usd, usd / br, usd <= PISO_PLANO_USD + 1e-9, None
+    if cosecha and STAKE_FIJO_ON:
+        # V3.9.9.3: 🌱 Rotación Estacional · stake fijo del 5% · Kelly ≥ $0.50 sigue siendo la puerta de entrada
+        if br * k < PISO_PLANO_KELLY_USD - 1e-9:
+            return 0.0, 0.0, False, (f"Kelly del núcleo ${br * k:,.2f} por debajo del piso de entrada "
+                                     f"${PISO_PLANO_KELLY_USD:,.2f}")
+        usd = monto_stake_fijo(br, libre)
+        if usd <= 0:
+            return 0.0, 0.0, False, (f"tope del {MAX_EVENT_PCT:.0%} del partido alcanzado "
+                                     f"(ya invertido {used_tier_pct:.2%} del bankroll)")
+        expuesto = exposicion_abierta_usd()
+        if expuesto + usd > br * EXPOSICION_MAX_PCT + 1e-9:
+            return 0.0, 0.0, False, (f"tope de exposición simultánea del {EXPOSICION_MAX_PCT:.0%} alcanzado "
+                                     f"(${expuesto:,.2f} ya en juego de ${br * EXPOSICION_MAX_PCT:,.2f})")
+        return usd, usd / br, False, None
     if cosecha and br < PISO_PLANO_HASTA:
         if br * k < PISO_PLANO_KELLY_USD - 1e-9:
             return 0.0, 0.0, False, (f"Kelly del núcleo ${br * k:,.2f} por debajo del piso de entrada "
                                      f"${PISO_PLANO_KELLY_USD:,.2f}")
+        if KELLY_PROPORCIONAL:
+            # V3.9.9.2: Kelly del núcleo como motor oficial · techo del Escudo · tope del partido ·
+            # escalones de $0.25 · piso coherente de $1.00 (todas las 💵 entran con peso proporcional real)
+            usd = monto_kelly_nucleo(br, k, libre)
+            if usd <= 0:
+                return 0.0, 0.0, False, (f"tope del {MAX_EVENT_PCT:.0%} del partido alcanzado "
+                                         f"(ya invertido {used_tier_pct:.2%} del bankroll)")
+            return usd, usd / br, usd <= PISO_PLANO_USD + 1e-9, None
         pct = PISO_PLANO_USD / br
         if pct > libre + 1e-12:
             return 0.0, 0.0, False, (f"tope del {MAX_EVENT_PCT:.0%} del partido alcanzado "
@@ -3235,6 +3361,201 @@ def motor_capital(tier_code, used_tier_pct, kelly_pct, O, cosecha: bool = False)
             pct = pct_min
     usd = math.floor(br * pct * 100 + 1e-6) / 100
     return usd, usd / br, False, None
+
+
+# ---------------- V4.0 · 🧮 Motor de crecimiento compuesto (ideas de Sandy) ----------------
+
+def _v4_betacf(a: float, b: float, x: float) -> float:
+    """Fracción continua de la beta incompleta (Numerical Recipes), sin librerías externas."""
+    fpmin = 1e-300
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c, d = 1.0, 1.0 - qab * x / qap
+    d = 1.0 / (d if abs(d) > fpmin else fpmin)
+    h = d
+    for m in range(1, 300):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) > fpmin else fpmin)
+        c = 1.0 + aa / c
+        c = c if abs(c) > fpmin else fpmin
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) > fpmin else fpmin)
+        c = 1.0 + aa / c
+        c = c if abs(c) > fpmin else fpmin
+        de = d * c
+        h *= de
+        if abs(de - 1.0) < 3e-12:
+            break
+    return h
+
+
+def _v4_ibeta(a: float, b: float, x: float) -> float:
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    bt = math.exp(math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b) + a * math.log(x) + b * math.log(1.0 - x))
+    if x < (a + 1.0) / (a + b + 2.0):
+        return bt * _v4_betacf(a, b, x) / a
+    return 1.0 - bt * _v4_betacf(b, a, 1.0 - x) / b
+
+
+def beta_cuantil(a: float, b: float, q: float) -> float:
+    lo, hi = 0.0, 1.0
+    for _ in range(60):
+        mid = (lo + hi) / 2.0
+        if _v4_ibeta(a, b, mid) < q:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2.0
+
+
+V4_CACHE = {"ts": -1e9, "reg": {}}
+
+
+def v4_regimenes(force: bool = False) -> dict:
+    """V4.0: por vertical (liga|mercado) → (a, b, n, percentil, clv_medio). Beta con olvido exponencial γ:
+    la cerrada más reciente pesa 1, la anterior γ, la siguiente γ², … Cuenta 💵 y 🔍 (todo lo medido en el disco)."""
+    if not force and time.monotonic() - V4_CACHE["ts"] < 300:
+        return V4_CACHE["reg"]
+    reg = {}
+    try:
+        filas = v36_rows("SELECT deporte, market_fam, resultado, COALESCE(clv_pct, clv_novig_pct) AS clv FROM signals "
+                         "WHERE resultado IN ('GANADA','PERDIDA') ORDER BY commence_utc")
+    except Exception as e:
+        print(f"[V4] {type(e).__name__}: {e}")
+        filas = []
+    grupos = {}
+    for r in filas:
+        if r["market_fam"] in ("spreads", "totals", "h2h"):
+            grupos.setdefault(grupo_de(r["deporte"], r["market_fam"]), []).append(r)
+    for g, fs in grupos.items():
+        n = len(fs)
+        a, b = V4_PRIOR_A, V4_PRIOR_B
+        for i, r in enumerate(fs):
+            w = V4_GAMMA ** (n - 1 - i)
+            if r["resultado"] == "GANADA":
+                a += w
+            else:
+                b += w
+        clvs = [float(r["clv"]) for r in fs if r["clv"] is not None]
+        reg[g] = (a, b, n, beta_cuantil(a, b, V4_PERCENTIL), statistics.mean(clvs) if clvs else None)
+    V4_CACHE.update(ts=time.monotonic(), reg=reg)
+    return reg
+
+
+def v4_regimen(sport: str, fam: str):
+    g = grupo_de(sport, fam)
+    return g, v4_regimenes().get(g, (V4_PRIOR_A, V4_PRIOR_B, 0, beta_cuantil(V4_PRIOR_A, V4_PRIOR_B, V4_PERCENTIL), None))
+
+
+def v4_s_v(sport: str, fam: str, O: float) -> tuple[float, str]:
+    """s_v ∈ [0, 1]: 0 si el percentil de la vertical no supera el equilibrio de esta posición (1 / cuota)."""
+    g, (a, b, n, pq, _) = v4_regimen(sport, fam)
+    equilibrio = 1.0 / O
+    margen = pq - equilibrio
+    if margen <= 0:
+        return 0.0, (f"🧮 Régimen Bayesiano: {g} hiberna · percentil {V4_PERCENTIL:.0%} {pq:.1%} ≤ equilibrio "
+                     f"{equilibrio:.1%} (n={n}, γ={V4_GAMMA:g})")
+    sv = min(1.0, margen / V4_SV_ESCALA) if V4_SV_ESCALA > 0 else 1.0
+    return sv, f"🧮 Régimen Bayesiano: {g} en primavera · percentil {V4_PERCENTIL:.0%} {pq:.1%} > equilibrio {equilibrio:.1%} · s_v {sv:.2f}"
+
+
+def v4_fraccion(sport: str, fam: str, p_sharp_now: float, p_modelo: float, O: float, q_push: float):
+    """f_i = min(0.05, 0.50 · s_v · f_kelly) con p anclada a la referencia afilada del momento.
+    Devuelve (f, texto_para_la_alerta, motivo_si_es_cero)."""
+    g, (a, b, n, pq, clv_v) = v4_regimen(sport, fam)
+    tope_clv = min(V4_CLV_CAP_MAX, max(0.0, clv_v or 0.0) * p_sharp_now)
+    ajuste = min(max(V4_LAMBDA * (p_modelo - p_sharp_now), 0.0), tope_clv)
+    p = min(0.99, p_sharp_now + ajuste)
+    bpay = O - 1.0
+    edge = (1.0 - q_push) * (p * O - 1.0)
+    f_kelly = max(0.0, edge / bpay) if bpay > 0 else 0.0
+    sv, txt_sv = v4_s_v(sport, fam, O)
+    f = min(V4_TECHO_POS, V4_FRACCION_KELLY * sv * f_kelly * freno_factor())
+    texto = (f"🧮 Motor V4: p afilada {p_sharp_now:.1%} + ajuste {ajuste * 100:+.2f} pts (tope CLV {tope_clv * 100:.2f}) "
+             f"= {p:.1%} · Kelly completo {f_kelly:.2%} · s_v {sv:.2f} · ½ Kelly → {f:.2%} del bankroll vivo")
+    motivo = None
+    if f <= 0:
+        motivo = txt_sv if sv <= 0 else "🧮 Motor V4: sin ventaja con la probabilidad anclada al precio afilado"
+    return f, texto, motivo
+
+
+def v4_revisar_verticales() -> list:
+    """V4.0: anota en /var/data/v2 qué verticales están en primavera o hibernando (referencia: cuota -110)."""
+    cambios = []
+    O_ref = 1.0 + 100.0 / 110.0
+    for g, (a, b, n, pq, _) in sorted(v4_regimenes(force=True).items()):
+        nuevo = "COSECHA" if pq > 1.0 / O_ref else "HIBERNA"
+        viejo = meta_get(f"v4_estado|{g}")
+        if viejo != nuevo:
+            meta_set(f"v4_estado|{g}", nuevo)
+            if viejo:
+                cambios.append(f"🌾 <b>{esc(g)}</b> vuelve a su primavera (percentil {V4_PERCENTIL:.0%} {pq:.1%})" if nuevo == "COSECHA"
+                               else f"🔍 <b>{esc(g)}</b> hiberna en el disco (percentil {V4_PERCENTIL:.0%} {pq:.1%} ≤ "
+                                    f"equilibrio {1.0 / O_ref:.1%})")
+    return cambios
+
+
+def v4_lineas() -> list:
+    L = []
+    for g, (a, b, n, pq, clv) in sorted(v4_regimenes().items(), key=lambda x: -x[1][2]):
+        media = a / (a + b)
+        icono = "💵" if pq > 1.0 / (1.0 + 100.0 / 110.0) else "🔍"
+        L.append(f"{icono} <b>{esc(g)}</b> · n {n} · acierto estimado {media:.1%} · percentil {V4_PERCENTIL:.0%} {pq:.1%} "
+                 f"vs equilibrio -110 52.4%" + (f" · CLV {clv * 100:+.2f}%" if clv is not None else ""))
+    return L
+
+
+def monto_stake_fijo(br: float, libre: float) -> float:
+    """V3.9.9.3: 5% del bankroll actual en escalones de $0.25 (piso $1.00), dentro del tope del partido.
+    El freno del radar (caída de 10%) sigue bajando el monto a la mitad hasta que Sandy responda /aprobar."""
+    paso = MONTO_ESCALON_USD if MONTO_ESCALON_USD > 0 else 0.01
+    pct = min(STAKE_FIJO_PCT * freno_factor(), escudo_estado()[1])
+    usd = max(PISO_PLANO_USD, math.floor(br * pct / paso + 1e-9) * paso)
+    usd_libre = math.floor(br * libre * 100 + 1e-6) / 100
+    if usd > usd_libre + 1e-9:
+        usd = math.floor(usd_libre / paso + 1e-9) * paso
+        if usd < PISO_PLANO_USD - 1e-9:
+            return 0.0
+    return round(usd, 2)
+
+
+def exposicion_abierta_usd() -> float:
+    """V3.9.9.3: dinero real en jugadas 💵 todavía abiertas (señales, combinadas y flujo)."""
+    total = 0.0
+    try:
+        r = v36_rows("SELECT COALESCE(SUM(stake_usd), 0) AS t FROM signals WHERE etiqueta = ? AND resultado IS NULL "
+                     "AND COALESCE(stake_usd, 0) > 0", (ETQ_COSECHA,))
+        total += float(r[0]["t"] or 0) if r else 0.0
+        for tabla in ("combinadas", "flujo"):
+            r = v36_rows(f"SELECT COALESCE(SUM(stake_usd), 0) AS t FROM {tabla} WHERE resultado IS NULL "
+                         "AND COALESCE(stake_usd, 0) > 0")
+            total += float(r[0]["t"] or 0) if r else 0.0
+    except Exception as e:
+        print(f"[EXPOSICIÓN] {type(e).__name__}: {e}")
+    return total
+
+
+def monto_kelly_nucleo(br: float, k: float, libre: float) -> float:
+    """V3.9.9.2 (decisión de Sandy): monto en dólares = Kelly del núcleo dentro del techo del Escudo,
+    redondeado hacia abajo en escalones de MONTO_ESCALON_USD, nunca por debajo del piso de $1.00
+    y nunca por encima del tope del partido. Devuelve 0.0 si ni el piso cabe en el tope del partido."""
+    techo = escudo_estado()[1]
+    usd_kelly = br * max(0.0, min(k, techo))
+    paso = MONTO_ESCALON_USD if MONTO_ESCALON_USD > 0 else 0.01
+    usd = math.floor(usd_kelly / paso + 1e-9) * paso
+    usd = max(PISO_PLANO_USD, usd)
+    usd_libre = math.floor(br * libre * 100 + 1e-6) / 100
+    if usd > usd_libre + 1e-9:
+        usd = math.floor(usd_libre / paso + 1e-9) * paso
+        if usd < PISO_PLANO_USD - 1e-9:
+            return 0.0
+    return round(usd, 2)
 
 
 # ---------------- Liquidación (señales + sombra) ----------------
@@ -3553,7 +3874,7 @@ def construir_voz() -> str:
     aprendio = lineas_aprendizaje(solo_cambios=True)      # V3.9.9: si no hubo movimientos, no se repite lo de las 4 AM
     if aprendio:
         L += ["", "🗺️ <b>Lo que el ecosistema aprendió anoche</b> (mapa vivo, Regla Maestra y pisos)"] + [f"• {x}" for x in aprendio]
-    L += ["", f"⚖️ <b>Regla Maestra · progreso</b> (sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallos)"]
+    L += ["", f"⚖️ <b>Regla Maestra · progreso</b> (sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallo{'s' if RM_FALLOS != 1 else ''})"]
     L += [f"• {x}" for x in lineas_progreso()]
     comb = lineas_combinadas()
     if comb:
@@ -4239,6 +4560,16 @@ ALT_COSECHA_ON = os.getenv("ALT_COSECHA", "true").lower() == "true"
 ALT_MAX_COSECHA = float(os.getenv("ALT_MAX_COSECHA", "1.5"))
 ALT_CONFIRMA_N = int(os.getenv("ALT_CONFIRMA_N", "50"))
 MOTIVO_ALT39 = "alternativa NCAAB ≤ 1.5 pts (V3.9, tope Micro hasta confirmar)"
+# V3.9.9.2 · 📐 Compuerta Alt-Line (decisión de Sandy, 12 dic). Radiografía del Laboratorio:
+#   alternativas 35-21 (+19.8%, CLV +3.67%) · Δ ≤ 1.5: 22-9 · Δ 1.5–2.5: 9-5 (+20.6%) · Δ > 2.5: 4-7 → sigue en 🔍.
+ALT_COMPUERTA_ON = os.getenv("ALT_COMPUERTA", "true").lower() == "true"
+ALT_MAX_COMPUERTA = float(os.getenv("ALT_MAX_COMPUERTA", "2.5"))
+MOTIVO_ALT_COMPUERTA = "📐 Compuerta Alt-Line abierta (Regla Maestra 5 de 7 · V3.9.9.2)"
+
+
+def compuerta_alt_abierta() -> bool:
+    """V3.9.9.2: la compuerta está abierta mientras el módulo ALT esté en 💵 por la Regla Maestra."""
+    return ALT_COMPUERTA_ON and modulo_estado("ALT") == "COSECHA"
 
 CAPA_A_ON = os.getenv("CAPA_A", "true").lower() == "true"
 CAPA_A_INICIO = os.getenv("CAPA_A_INICIO", "2026-11-02")
@@ -5714,7 +6045,8 @@ def lineas_aprendizaje(solo_cambios: bool = False) -> list:
 #   y vuelve al disco con 2 fallos seguidos. Los Pilares Base (NCAAB|TOTALS, NCAAB|H2H) no bajan nunca.
 # =====================================================================
 MODULOS = {"COMB_CRUZADA": "🎯 Combinadas · Sinergia Cruzada", "COMB_INTERNA": "🎯 Combinadas · Sinergia Interna",
-           "FLUJO": "🌊 Canalizador de Flujo Puro"}
+           "FLUJO": "🌊 Canalizador de Flujo Puro",
+           "ALT": "📐 Compuerta Alt-Line NCAAB"}   # V3.9.9.2: la Regla Maestra abre y cierra la compuerta
 
 
 def v399_migrate():
@@ -5757,14 +6089,21 @@ def _rm_decidir(nombre: str, filas: list, estado: str, clave_estado: str, clave_
     if len(cola) == RM_FALLOS and all(f["resultado"] == "PERDIDA" for f in cola):
         meta_set(clave_estado, "LABORATORIO")
         meta_set(clave_subio, "0")
-        return (f"🔍 <b>{esc(nombre)}</b> descansa en el disco tras {RM_FALLOS} fallos seguidos; sigue midiéndose en "
-                f"silencio y vuelve sola con {RM_GANADAS} de {RM_VENTANA}.")
+        return (f"🔍 <b>{esc(nombre)}</b> hiberna en el disco tras {RM_FALLOS} "
+                f"{'fallo' if RM_FALLOS == 1 else 'fallos seguidos'}; sigue midiéndose en silencio sin dinero real y "
+                f"vuelve sola a 💵 con {RM_GANADAS} de {RM_VENTANA} (su primavera).")
     return None
 
 
 def _filas_modulo(nombre: str) -> list:
     try:
-        if nombre == "FLUJO":
+        if nombre == "ALT":
+            # V3.9.9.2: todas las alternativas NCAAB (💵 y 🔍) con Δ dentro de la compuerta, en orden de partido
+            rows = v36_rows("SELECT resultado, cuota_entrada AS cuota, COALESCE(clv_pct, clv_novig_pct) AS clv_pct "
+                            "FROM signals WHERE deporte = 'basketball_ncaab' AND market_fam IN ('totals','spreads') "
+                            "AND COALESCE(alt_delta, 0) > 0 AND alt_delta <= ? "
+                            "AND resultado IN ('GANADA','PERDIDA','PUSH') ORDER BY commence_utc", (ALT_MAX_COMPUERTA,))
+        elif nombre == "FLUJO":
             rows = v36_rows("SELECT resultado, cuota, clv_pct FROM flujo WHERE resultado IN ('GANADA','PERDIDA','PUSH') "
                             "ORDER BY commence_utc, created_utc")
         else:
@@ -5794,6 +6133,9 @@ def regla_maestra() -> list:
         if r["market_fam"] in ("spreads", "totals", "h2h"):
             grupos.setdefault(grupo_de(r["deporte"], r["market_fam"]), []).append(
                 _fila_rm(r["resultado"], r["cuota_entrada"], r["clv"]))
+    if MOTOR_V4:
+        cambios.extend(v4_revisar_verticales())       # V4.0: las verticales las gobierna el Régimen Bayesiano
+        grupos = {}
     for g, fs in sorted(grupos.items()):
         if origen_madurez(g) in ("manual", "pilar"):
             continue
@@ -5844,7 +6186,7 @@ def _progreso_linea(nombre, fs, estado, origen) -> str:
                 falta.append("CLV positivo")
             partes.append("5 de 7: " + ("✅ lista" if not falta else "le falta " + ", ".join(falta)))
         else:
-            partes.append(f"en 💵 · baja con {RM_FALLOS} fallos seguidos")
+            partes.append(f"en 💵 · baja con {RM_FALLOS} fallo{'s seguidos' if RM_FALLOS != 1 else ''}")
     if st and origen not in ("pilar",):
         partes.append(f"camino 30: {min(st[0], MV_PROMO_N)}/{MV_PROMO_N}")
     return " · ".join(partes)
@@ -5864,7 +6206,8 @@ def lineas_progreso(maximo: int = 12) -> list:
             grupos.setdefault(grupo_de(r["deporte"], r["market_fam"]), []).append(
                 _fila_rm(r["resultado"], r["cuota_entrada"], r["clv"]))
     orden = sorted(grupos.items(), key=lambda x: (x[0].upper() not in PILARES, -len(x[1])))
-    L = [_progreso_linea(g, fs, madurez_clave(g), origen_madurez(g)) for g, fs in orden[:maximo]]
+    L = ([f"🧮 Régimen Bayesiano (γ {V4_GAMMA:g}, percentil {V4_PERCENTIL:.0%})"] + v4_lineas()[:maximo]) if MOTOR_V4 else \
+        [_progreso_linea(g, fs, madurez_clave(g), origen_madurez(g)) for g, fs in orden[:maximo]]
     for nombre, titulo in MODULOS.items():
         fs = _filas_modulo(nombre)
         if fs:
@@ -5941,7 +6284,7 @@ def _candidatas_combinada(now_utc: datetime) -> list:
     for r in rows:
         roi = float(r["roi_entrada"] or 0)
         cos = r["etiqueta"] == ETQ_COSECHA
-        elite = (es_pilar(r["deporte"], r["market_fam"] or "") and COMB_ROI_PIEZA_MIN <= roi < COMB_ROI_PIEZA_MAX
+        elite = (es_nucleo(r["deporte"], r["market_fam"] or "") and COMB_ROI_PIEZA_MIN <= roi < COMB_ROI_PIEZA_MAX
                  and not str(r["fuente"] or "").startswith("Consenso") and float(r["alt_delta"] or 0) <= ALT_MAX_COSECHA)
         if (cos or elite) and r["p_ref_entrada"]:
             out.append(r)
@@ -6135,7 +6478,7 @@ def manejar_comando(texto: str):
     elif cmd == "/balance":
         enviar_largo(balance_4am())
     elif cmd == "/regla":
-        enviar_largo(f"⚖️ <b>REGLA MAESTRA · progreso</b> (sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallos)\n"
+        enviar_largo(f"⚖️ <b>REGLA MAESTRA · progreso</b> (sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallo{'s' if RM_FALLOS != 1 else ''})\n"
                      + "\n".join(f"• {x}" for x in lineas_progreso(20)))
     elif cmd == "/combinadas":
         enviar_largo("🎯 <b>COMBINADAS</b>\n" + "\n".join(f"• {x}" for x in (lineas_combinadas() or ["sin datos todavía"])))
@@ -6424,11 +6767,18 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V3.9.9.1 ÉLITE</b> activo · 🌾 La voz del radar\n"
-        f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES))} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
-        f"(sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallos) · /regla\n"
-        f"💰 Motor de Capital: Kelly del núcleo × cuota · {texto_escudo()} · ${PISO_PLANO_USD:,.2f} plano MICRO con Kelly ≥ "
-        f"${PISO_PLANO_KELLY_USD:,.2f} mientras el bankroll sea menor de ${PISO_PLANO_HASTA:,.0f}\n"
+        f"🚀 <b>Real Harvest Radar V4.0 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES)) or 'ninguno (rotación estacional pura)'} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
+        f"(sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallo{'s' if RM_FALLOS != 1 else ''}) · /regla\n"
+        f"🧮 Motor V4: <b>{'ON' if MOTOR_V4 else 'OFF'}</b> · f = min({V4_TECHO_POS:.0%}, {V4_FRACCION_KELLY:g} · s_v · Kelly) · "
+        f"λ {V4_LAMBDA:g} · Beta γ {V4_GAMMA:g} · percentil {V4_PERCENTIL:.0%} · exposición {EXPOSICION_MAX_PCT:.0%}\n"
+        f"🌱 Rotación Estacional: <b>{'ON' if STAKE_FIJO_ON else 'OFF'}</b> · stake fijo {STAKE_FIJO_PCT:.1%} · tope por partido "
+        f"{MAX_EVENT_PCT:.0%} · exposición simultánea {EXPOSICION_MAX_PCT:.0%} · hiberna con {RM_FALLOS} fallo(s)\n"
+        f"💰 Motor de Capital: Kelly del núcleo × cuota · {texto_escudo()} · "
+        + (f"monto = Kelly del núcleo en escalones de ${MONTO_ESCALON_USD:,.2f} con piso ${PISO_PLANO_USD:,.2f} (Kelly ≥ "
+           f"${PISO_PLANO_KELLY_USD:,.2f}) mientras el bankroll sea menor de ${PISO_PLANO_HASTA:,.0f}\n" if KELLY_PROPORCIONAL else
+           f"${PISO_PLANO_USD:,.2f} plano MICRO con Kelly ≥ ${PISO_PLANO_KELLY_USD:,.2f} mientras el bankroll sea menor de "
+           f"${PISO_PLANO_HASTA:,.0f}\n") +
         f"🎯 Combinadas: <b>{'ON' if COMB_ON else 'OFF'}</b> (Cruzada {modulo_estado('COMB_CRUZADA')} · Interna "
         f"{modulo_estado('COMB_INTERNA')}) · 🌊 Flujo Puro: <b>{'ON' if FLUJO_ON else 'OFF'}</b> ({modulo_estado('FLUJO')}) · "
         f"NCAAB|H2H por calidad de precio: <b>{'ON' if H2H_LIBRE_ON else 'OFF'}</b>\n"
@@ -6447,7 +6797,8 @@ def scanner_loop():
         f"🧾 Alertas: <b>texto normal</b> en orden 1-10 (nivel · estado · hora · partido · mercado · monto · ejecución · técnico · Llave 2 · insignias)\n"
         f"🧩 fuentes.py: <b>{'ON' if FUENTES is not None else 'OFF'}</b> · la Llave 2 recibe datos directos y busca solo lo que falta · sin datos → SIN COBERTURA\n"
         f"🔑 Doble Llave: Capa A (ESPN) + Capa B ({CAPA_B_MODEL} + biblioteca rh-libros-v2 + búsqueda web, máx {CAPA_B_MAX_DIA}/día) → 💵💵 · "
-        f"alternativas NCAAB ≤ {ALT_MAX_COSECHA:g} pts → 💵 (tope Micro)\n"
+        f"alternativas NCAAB ≤ {ALT_MAX_COSECHA:g} pts → 💵 (tope Micro) · 📐 Compuerta Alt-Line hasta Δ{ALT_MAX_COMPUERTA:g}: "
+        f"<b>{'ABIERTA' if compuerta_alt_abierta() else 'en 🔍 (5 de 7)'}</b>\n"
         f"Una señal por partido y mercado: <b>{'ON' if ONE_PICK_PER_MARKET else 'OFF'}</b> (excepción desde <b>{SAME_MARKET_OVERRIDE_ROI:.0%}</b> ROI)\n"
         f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro Biblioteca: <b>OBLIGATORIO</b>\n"
         f"CLV + Kelly Dinámico: <b>{'ON' if CLV_ENABLED else 'OFF'}</b> | Persistencia: <b>{esc((DATA_DIR.split() or [DATA_DIR])[0])}</b>\n"
