@@ -188,7 +188,18 @@ MONTO_ESCALON_USD = float(os.getenv("MONTO_ESCALON_USD", "0.25"))          # el 
 # V3.9.9.3 · 🌱 Rotación Estacional (decisión de Sandy, 12 dic)
 STAKE_FIJO_ON = os.getenv("STAKE_FIJO", "false").lower() == "true"         # V4.0: reemplazado por el Medio Kelly Dinámico
 STAKE_FIJO_PCT = float(os.getenv("STAKE_FIJO_PCT", "0.05"))                # 5.0% del bankroll actual
-EXPOSICION_MAX_PCT = float(os.getenv("EXPOSICION_MAX_PCT", "0.20"))        # 20% del bankroll en 💵 abiertas a la vez
+EXPOSICION_MAX_PCT = float(os.getenv("EXPOSICION_MAX_PCT", "0.30"))        # V4.0 ÉLITE: 30% del bankroll en 💵 abiertas a la vez
+# V4.0 ÉLITE · 🪜 Escalera Firme de Cosecha Validada (decisión de Sandy, 12 dic)
+ESCALERA_ON = os.getenv("ESCALERA", "true").lower() == "true"
+ESCALERA_BASE = 1000.0                                                      # referencia fija de la escalera
+ESCALERA_BANKROLL = float(os.getenv("ESCALERA_BANKROLL", "1000"))          # único parámetro: $2000 → $100/$150/$200 · escudo $50
+ESCALERA_USD = {"n1": 50.0, "n2": 75.0, "n3": 100.0, "escudo": 25.0}       # montos sobre la base de $1,000
+ESCALERA_NOMBRE = {"n1": "Nivel 1", "n2": "Nivel 2", "n3": "Nivel 3", "escudo": "Escudo"}
+ESCALERA_ROI_N2 = 0.035                                                     # ROI calibrado para Nivel 2
+ESCALERA_ROI_N3 = 0.042                                                     # ROI calibrado para Nivel 3
+ESCALERA_ROI_TECHO = 0.05                                                   # Nivel 3 solo hasta 4.9%; 5%+ sigue en 🔍 con sombra
+ESCALERA_FALLOS = 2                                                         # 2 fallos seguidos → Escudo hasta 1 acierto
+CAPA_A_COLCHON = float(os.getenv("CAPA_A_COLCHON", "3.0"))                 # puntos a favor en la proyección de Capa A
 # V4.0 · 🧮 Motor de crecimiento compuesto (todo configurable desde Render)
 MOTOR_V4 = os.getenv("MOTOR_V4", "true").lower() == "true"
 V4_FRACCION_KELLY = float(os.getenv("V4_FRACCION_KELLY", "0.50"))          # medio Kelly
@@ -519,7 +530,7 @@ PUSH_PROB_TOTAL = float(os.getenv("PUSH_PROB_TOTAL", "0.040"))
 BANKROLL = float(os.getenv("BANKROLL", "0"))
 KELLY_FRACTION = float(os.getenv("KELLY_FRACTION", "0.25"))
 MAX_STAKE_PCT = float(os.getenv("MAX_STAKE_PCT", "0.02"))
-MAX_EVENT_PCT = float(os.getenv("MAX_EVENT_PCT", "0.05"))   # V3.9.9.3: 5% por partido (Rotación Estacional)
+MAX_EVENT_PCT = float(os.getenv("MAX_EVENT_PCT", "0.10"))   # V4.0 ÉLITE: 10% por partido (libera el Nivel 3 de la escalera)
 MAX_TOTAL_PCT = float(os.getenv("MAX_TOTAL_PCT", "0.10"))
 
 # --- PARÁMETROS CLV + KELLY DINÁMICO ---
@@ -1979,6 +1990,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                     original = None
             subio_alt = False
             monto_plano = False
+            nivel_esc = None
             if original is not None and original["etiqueta"]:
                 # Una actualización conserva la etiqueta y el monto de la señal original: no se invierte dos veces
                 etiqueta = original["etiqueta"]
@@ -1992,6 +2004,22 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                                  f"(Δ{alt_delta:g} pts) · se mide aparte para calibrar ese submercado.")
                 stake_usd = float(original["stake_usd"] or 0.0)
                 stake_tier_pct = float(original["stake_tier_pct"] or 0.0)
+            elif ESCALERA_ON and etiqueta == ETQ_COSECHA:
+                # V4.0 ÉLITE · 🪜 Escalera Firme: el Régimen Bayesiano sigue decidiendo si la vertical está en 💵,
+                # pero el monto lo pone la escalera (piso firme, ningún Kelly lo recorta). Sale en Nivel 1 (o Escudo)
+                # y la Llave 2 la sube a Nivel 2 / Nivel 3 en el mismo mensaje.
+                motivo_motor = None
+                if MOTOR_V4:
+                    _, _, motivo_motor = v4_fraccion(sport, fam, p_est, p_cal, O, q_push)
+                if not motivo_motor:
+                    stake_usd, stake_tier_pct, nivel_esc, motivo_motor = motor_escalera(used_tier)
+                if motivo_motor:
+                    etiqueta, motivo_etq = ETQ_CALIB, motivo_motor
+                    stake_usd, stake_tier_pct, nivel_esc = 0.0, 0.0, None
+                else:
+                    alt_tope = False
+                    notas[:] = [n for n in notas if not n.startswith("📐 Alternativa en 💵 con tope Micro")]
+                    notas.append(texto_escalera(nivel_esc, stake_usd))
             else:
                 f_v4 = txt_v4 = motivo_v4 = None
                 if MOTOR_V4 and etiqueta == ETQ_COSECHA:
@@ -2221,6 +2249,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 if usar_b:
                     encolar_capa_b({"sig": sig, "rh_id": rh_id, "message_id": message_id, "msg": msg, "silencio": silencio,
                                     "linea_inv": linea_inv, "linea_estado": linea_estado, "p_ref": round(p_est, 4), "stake_tier_pct": stake_tier_pct if etiqueta == ETQ_COSECHA else 0.0,
+                                    "stake_usd": stake_usd if etiqueta == ETQ_COSECHA else 0.0,
+                                    "roi_cal": round(roi_cal, 4), "nivel_esc": nivel_esc if etiqueta == ETQ_COSECHA else None,
                                     "validada": etiqueta == ETQ_COSECHA, "ritmo": capa_a.get("ritmo"),
                                     "juego": juego_str, "deporte": sport, "hora": hora_miami,
                                     "mercado": mkey.upper(), "seleccion": f"{o['name']}{linea_str}", "cuota": cuota_am,
@@ -2250,7 +2280,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
 #              REPORTE 9:00 AM · /reporte · /export
 # =====================================================================
 
-BANKROLL_USD = float(os.getenv("BANKROLL_USD", "100"))
+BANKROLL_USD = float(os.getenv("BANKROLL_USD", "1000"))
 TIER_STAKE_PCT = {
     "micro": float(os.getenv("STAKE_MICRO_PCT", "0.010")),
     "base": float(os.getenv("STAKE_BASE_PCT", "0.015")),
@@ -3556,6 +3586,105 @@ def monto_kelly_nucleo(br: float, k: float, libre: float) -> float:
         if usd < PISO_PLANO_USD - 1e-9:
             return 0.0
     return round(usd, 2)
+
+
+# ---------------- V4.0 ÉLITE · 🪜 Escalera Firme de Cosecha Validada (decisión de Sandy, 12 dic) ----------------
+
+def escalera_monto(nivel: str) -> float:
+    """Monto del escalón, proporcional a ESCALERA_BANKROLL / 1000 ($1,000 → 50/75/100 · escudo 25)."""
+    return round(ESCALERA_USD[nivel] * ESCALERA_BANKROLL / ESCALERA_BASE, 2)
+
+
+def escalera_escudo() -> tuple[bool, int]:
+    """2 fallos seguidos en 💵 Cosecha con dinero real → Escudo; 1 acierto lo levanta. Se lee del disco (sin estado aparte)."""
+    seguidos = 0
+    try:
+        filas = v36_rows("SELECT resultado FROM signals WHERE etiqueta = ? AND COALESCE(stake_usd, 0) > 0 "
+                         "AND resultado IN ('GANADA','PERDIDA') ORDER BY COALESCE(settled_utc, created_utc)", (ETQ_COSECHA,))
+        for r in filas:
+            seguidos = seguidos + 1 if r["resultado"] == "PERDIDA" else 0
+    except Exception as e:
+        print(f"[ESCALERA] escudo: {type(e).__name__}: {e}")
+    return seguidos >= ESCALERA_FALLOS, seguidos
+
+
+def escalera_nivel(roi_cal, llave_ok: bool = False, llave_alta: bool = False, colchon: bool = False) -> str:
+    """Nivel 3: ROI calibrado 4.2%–4.9% + Doble Llave alta + colchón de Capa A.
+    Nivel 2: ROI calibrado 3.5%+ + Doble Llave media o alta. Todo lo demás de Cosecha Validada: Nivel 1."""
+    rc = float(roi_cal or 0.0)
+    if ESCALERA_ROI_N3 <= rc < ESCALERA_ROI_TECHO and llave_alta and colchon:
+        return "n3"
+    if rc >= ESCALERA_ROI_N2 and llave_ok:
+        return "n2"
+    return "n1"
+
+
+def motor_escalera(used_tier_pct: float, nivel: str = "n1", ya_invertido_usd: float = 0.0):
+    """Devuelve (usd, pct, nivel_final, motivo_para_laboratorio). Piso firme: ningún Kelly recorta el monto.
+    Respeta el tope por partido (MAX_EVENT_PCT) y la exposición simultánea (EXPOSICION_MAX_PCT).
+    ya_invertido_usd: lo que esta misma señal ya tiene (para la subida de la Llave 2)."""
+    br = bankroll_actual()
+    if br <= 0:
+        return 0.0, 0.0, nivel, "bankroll en cero"
+    if escalera_escudo()[0]:
+        nivel = "escudo"
+    usd = escalera_monto(nivel)
+    libre_usd = br * (MAX_EVENT_PCT - used_tier_pct) + ya_invertido_usd
+    if usd > libre_usd + 0.005:
+        return 0.0, 0.0, nivel, (f"tope del {MAX_EVENT_PCT:.0%} del partido alcanzado "
+                                 f"(ya invertido {used_tier_pct:.2%} del bankroll)")
+    expuesto = max(0.0, exposicion_abierta_usd() - ya_invertido_usd)
+    if expuesto + usd > br * EXPOSICION_MAX_PCT + 0.005:
+        return 0.0, 0.0, nivel, (f"tope de exposición simultánea del {EXPOSICION_MAX_PCT:.0%} alcanzado "
+                                 f"(${expuesto:,.2f} ya en juego de ${br * EXPOSICION_MAX_PCT:,.2f})")
+    return usd, usd / br, nivel, None
+
+
+def texto_escalera(nivel: str, usd: float) -> str:
+    br = bankroll_actual()
+    if nivel == "escudo":
+        return (f"🛡️ Escalera · Escudo activo ({ESCALERA_FALLOS} fallos seguidos): ${usd:,.2f} hasta 1 acierto validado · "
+                f"en juego ${exposicion_abierta_usd():,.2f} de ${br * EXPOSICION_MAX_PCT:,.2f} ({EXPOSICION_MAX_PCT:.0%})")
+    return (f"🪜 Escalera Firme · {ESCALERA_NOMBRE.get(nivel, nivel)} ${usd:,.2f} · sube a ${escalera_monto('n2'):,.2f} / "
+            f"${escalera_monto('n3'):,.2f} si la Llave 2 confirma · en juego ${exposicion_abierta_usd():,.2f} de "
+            f"${br * EXPOSICION_MAX_PCT:,.2f} ({EXPOSICION_MAX_PCT:.0%})")
+
+
+def escalera_subir(job: dict, conf: str):
+    """Doble Llave confirmada: sube la 💵 de Nivel 1 a Nivel 2 / Nivel 3 en el mismo mensaje y actualiza
+    signals y rec["tier_pct_sum"]. Devuelve la nueva línea de 'Invertir' o None si se queda en Nivel 1."""
+    if not ESCALERA_ON or job.get("nivel_esc") != "n1" or conf not in ("media", "alta"):
+        return None
+    if escalera_escudo()[0]:
+        return None
+    try:
+        colchon = float((job.get("capa_a_tags") or {}).get("_colchon")) >= CAPA_A_COLCHON
+    except (TypeError, ValueError):
+        colchon = False
+    objetivo = escalera_nivel(job.get("roi_cal"), llave_ok=True, llave_alta=(conf == "alta"), colchon=colchon)
+    if objetivo == "n1":
+        return None
+    ev_id = (job.get("evento") or {}).get("id")
+    rec = EVENT_ALERTS.get(ev_id) if ev_id else None
+    usado = (rec or {}).get("tier_pct_sum", 0.0)
+    ya_usd = float(job.get("stake_usd") or 0.0)
+    pct_viejo = float(job.get("stake_tier_pct") or 0.0)
+    for nv in (["n3", "n2"] if objetivo == "n3" else ["n2"]):
+        usd, pct, nv_final, motivo = motor_escalera(usado, nv, ya_usd)
+        if not motivo and usd > ya_usd + 0.005:
+            break
+    else:
+        return None
+    try:
+        v36_exec("UPDATE signals SET stake_usd = ?, stake_tier_pct = ? WHERE sig_id = ? AND etiqueta = ?",
+                 (usd, pct, job["sig"], ETQ_COSECHA))
+    except Exception as e:
+        print(f"[ESCALERA] subida: {type(e).__name__}: {e}")
+        return None
+    if rec is not None:
+        rec["tier_pct_sum"] = max(0.0, usado - pct_viejo) + pct
+    job.update(stake_usd=usd, stake_tier_pct=pct, nivel_esc=nv_final)
+    return f"💵 <b>Invertir: ${usd:,.2f} · {pct:.2%}</b> · COSECHA ACTIVA"
 
 
 # ---------------- Liquidación (señales + sombra) ----------------
@@ -4930,12 +5059,14 @@ def contexto_capa_a(sport: str, ev: dict, fam: str, sel: str, point, velocidad: 
             total_p = (ph[0] + pa[1]) / 2 + (pa[0] + ph[1]) / 2
             margen_local = ((ph[0] - ph[1]) - (pa[0] - pa[1])) / 2 + 3.0
             if fam == "totals" and point is not None:
-                a_favor = (total_p > point) if sel == "Over" else (total_p < point)
+                colchon = (total_p - point) if sel == "Over" else (point - total_p)
             else:
                 m_sel = margen_local if sel == ev["home_team"] else -margen_local
-                a_favor = (m_sel + point > 0) if (fam == "spreads" and point is not None) else (m_sel > 0)
+                colchon = (m_sel + point) if (fam == "spreads" and point is not None) else m_sel
+            a_favor = colchon > 0
             tags["ritmo"] = "coincide" if a_favor else "contradice"
             tags["_proy"] = f"total proyectado {total_p:.1f} · margen local {margen_local:+.1f}"
+            tags["_colchon"] = round(colchon, 1)       # V4.0 ÉLITE: puntos a favor en la proyección (Nivel 3)
         else:
             tags["ritmo"] = "sin datos"
 
@@ -5390,6 +5521,13 @@ def procesar_job_b(job: dict):
                                                      f"{'Llave 2' if bajada else 'Capa E'})", 1)
     if doble and job.get("linea_estado"):
         base = base.replace(job["linea_estado"], f"💵💵 <b>{ETQ_DOBLE.replace('💵💵 ', '')} · INVERSIÓN VALIDADA</b>", 1)
+    if doble and job.get("linea_inv"):
+        # V4.0 ÉLITE · 🪜 la Doble Llave sube la escalera en el mismo mensaje ($50 → $75 / $100)
+        nueva_inv = escalera_subir(job, conf)
+        if nueva_inv:
+            base = base.replace(job["linea_inv"], nueva_inv, 1)
+            lineas.insert(1, f"🪜 <b>Escalera:</b> sube a {ESCALERA_NOMBRE.get(job['nivel_esc'], '')} · "
+                             f"${float(job['stake_usd']):,.2f}")
     while True:
         nuevo = base.replace("🔑 Llave 2: analizando…", "\n".join(lineas))
         if len(nuevo) <= TG_MAX or len(lineas) <= 2:
@@ -6770,19 +6908,19 @@ def scanner_loop():
         f"🚀 <b>Real Harvest Radar V4.0 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES)) or 'ninguno (rotación estacional pura)'} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
         f"(sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallo{'s' if RM_FALLOS != 1 else ''}) · /regla\n"
-        f"🧮 Motor V4: <b>{'ON' if MOTOR_V4 else 'OFF'}</b> · f = min({V4_TECHO_POS:.0%}, {V4_FRACCION_KELLY:g} · s_v · Kelly) · "
-        f"λ {V4_LAMBDA:g} · Beta γ {V4_GAMMA:g} · percentil {V4_PERCENTIL:.0%} · exposición {EXPOSICION_MAX_PCT:.0%}\n"
-        f"🌱 Rotación Estacional: <b>{'ON' if STAKE_FIJO_ON else 'OFF'}</b> · stake fijo {STAKE_FIJO_PCT:.1%} · tope por partido "
-        f"{MAX_EVENT_PCT:.0%} · exposición simultánea {EXPOSICION_MAX_PCT:.0%} · hiberna con {RM_FALLOS} fallo(s)\n"
-        f"💰 Motor de Capital: Kelly del núcleo × cuota · {texto_escudo()} · "
-        + (f"monto = Kelly del núcleo en escalones de ${MONTO_ESCALON_USD:,.2f} con piso ${PISO_PLANO_USD:,.2f} (Kelly ≥ "
-           f"${PISO_PLANO_KELLY_USD:,.2f}) mientras el bankroll sea menor de ${PISO_PLANO_HASTA:,.0f}\n" if KELLY_PROPORCIONAL else
-           f"${PISO_PLANO_USD:,.2f} plano MICRO con Kelly ≥ ${PISO_PLANO_KELLY_USD:,.2f} mientras el bankroll sea menor de "
-           f"${PISO_PLANO_HASTA:,.0f}\n") +
+        f"🧮 Motor V4: <b>{'ON' if MOTOR_V4 else 'OFF'}</b> · Régimen Bayesiano (γ {V4_GAMMA:g} · percentil {V4_PERCENTIL:.0%}) "
+        f"decide qué vertical está en 💵 · Flujo y Combinadas: f = min({V4_TECHO_POS:.0%}, {V4_FRACCION_KELLY:g} · s_v · Kelly)\n"
+        f"🪜 Escalera Firme de Cosecha Validada: <b>{'ON' if ESCALERA_ON else 'OFF'}</b> · Nivel 1 <b>${escalera_monto('n1'):,.2f}</b> · "
+        f"Nivel 2 <b>${escalera_monto('n2'):,.2f}</b> (Doble Llave media o alta · ROI calibrado {ESCALERA_ROI_N2:.1%}+) · "
+        f"Nivel 3 <b>${escalera_monto('n3'):,.2f}</b> (Doble Llave alta + colchón Capa A {CAPA_A_COLCHON:g}+ pts · ROI calibrado "
+        f"{ESCALERA_ROI_N3:.1%}–{ESCALERA_ROI_TECHO - 0.001:.1%}) · 🛡️ Escudo <b>${escalera_monto('escudo'):,.2f}</b> tras "
+        f"{ESCALERA_FALLOS} fallos seguidos (vuelve con 1 acierto)\n"
+        f"💰 Exposición simultánea {EXPOSICION_MAX_PCT:.0%} (${bankroll_actual() * EXPOSICION_MAX_PCT:,.2f}) · tope firme "
+        f"{MAX_EVENT_PCT:.0%} por partido · una 💵 por partido · {texto_escudo()}\n"
         f"🎯 Combinadas: <b>{'ON' if COMB_ON else 'OFF'}</b> (Cruzada {modulo_estado('COMB_CRUZADA')} · Interna "
         f"{modulo_estado('COMB_INTERNA')}) · 🌊 Flujo Puro: <b>{'ON' if FLUJO_ON else 'OFF'}</b> ({modulo_estado('FLUJO')}) · "
         f"NCAAB|H2H por calidad de precio: <b>{'ON' if H2H_LIBRE_ON else 'OFF'}</b>\n"
-        f"Bankroll: <b>${bankroll_actual():,.2f}</b> (inicio ${BANKROLL_USD:,.2f}) · Micro {TIER_STAKE_PCT['micro']:.1%} · Base {TIER_STAKE_PCT['base']:.1%} · Alto/Élite {TIER_STAKE_PCT['alto']:.1%} · tope {MAX_EVENT_PCT:.0%} por partido\n"
+        f"Bankroll: <b>${bankroll_actual():,.2f}</b> (inicio ${BANKROLL_USD:,.2f}) · escalera sobre ${ESCALERA_BANKROLL:,.0f} · tope {MAX_EVENT_PCT:.0%} por partido\n"
         f"💵 Cosecha: 2.5%–4.9% · 5%+ → 🔍 con lado contrario en sombra · ML menor de +150 · sin spreads underdog ni de {SPREAD_MAX_COSECHA:g}+ · tope firme {MAX_EVENT_PCT:.0%} por partido (solo dinero real)\n"
         f"Alertas: 5 líneas para ejecutar + ID consecutivo (las actualizaciones responden a la señal original) · CSV con CLV cada noche · Kelly guía hasta {CAL_VIVO_MIN} cierres en vivo por grupo, luego mezcla por confianza (inversión mínima ${MIN_INVERSION_USD:,.2f}) · freno {FRENO_DD:.0%}\n"
         f"Cierre {CIERRE_HOUR_ET}:00 AM · Voz y reporte {REPORT_HOUR_ET}:00 AM ET · /voz /reporte /export /aprobar /importar\n"
