@@ -1,4 +1,13 @@
 """
+V4.1 ÉLITE (12 dic 2026) — 📰 Noticias antes del filtro + ⏱️ Reloj por cercanía (ideas de Sandy), núcleo V4.0 intacto:
+1) Capa N: antes de la auditoría de la biblioteca, el radar trae las bajas y reportes con fuente de fuentes.py
+   (ESPN, Covers, RotoWire, Google News) y la biblioteca los cruza. Una baja confirmada en contra que el precio
+   afilado todavía no recogió → la biblioteca dice NO y la señal pasa a 🔍 con su motivo.
+2) Reloj por cercanía 24/7: cada deporte corre a su propio ritmo según su próximo partido (3 min en pico y 4 min fuera
+   de pico a 2 h o menos · 5 min hasta 6 h · 20 min más lejos), a cualquier hora. El ciclo despierta cuando le toca
+   al deporte más cercano (las mañanas de fútbol ya no esperan 90 min).
+3) Gobernador de créditos: mide el gasto real de las últimas 24 h y lo compara con lo que queda hasta la renovación
+   (menos una reserva). Si el ritmo se adelanta, estira los intervalos solo; nunca corta las citas de cierre ni /scores.
 V4.0 ÉLITE (12 dic 2026) — 🧮 Motor de crecimiento compuesto (decisión de Sandy), sobre la V3.9.9.4:
 1) Medio Kelly Dinámico: f_i = min(0.05, 0.50 · s_v · f_kelly), siempre sobre el bankroll vivo. La probabilidad se
    ancla a la referencia afilada del momento: p = p_sharp_now + clip(λ · (p_modelo − p_sharp_now), 0, tope_CLV), con
@@ -223,6 +232,21 @@ COMB_MAX_DIA = int(os.getenv("COMB_MAX_DIA", "4"))
 FLUJO_ON = os.getenv("FLUJO_PURO", "true").lower() == "true"
 FLUJO_DP_MIN = float(os.getenv("FLUJO_DP_MIN", "0.015"))   # el precio afilado se movió 1.5+ puntos de probabilidad
 PRE_PARTIDO_H = float(os.getenv("PRE_PARTIDO_H", "2.0"))   # ventana previa al partido con escaneo turbo
+# V4.1 · ⏱️ Reloj por cercanía (cada deporte según su próximo partido, 24/7)
+GAP_CALIENTE_PICO = int(os.getenv("GAP_CALIENTE_PICO", "180"))   # partido a ≤ PRE_PARTIDO_H y hora pico: 3 min
+GAP_CALIENTE = int(os.getenv("GAP_CALIENTE", "240"))             # partido a ≤ PRE_PARTIDO_H fuera de pico: 4 min
+GAP_TIBIO = int(os.getenv("GAP_TIBIO", "300"))                   # partido a ≤ GAP_TIBIO_H: 5 min
+GAP_TIBIO_H = float(os.getenv("GAP_TIBIO_H", "6.0"))
+GAP_LEJOS = int(os.getenv("GAP_LEJOS", "1200"))                  # partido a más de GAP_TIBIO_H: 20 min
+# V4.1 · Gobernador de créditos (The Odds API)
+CREDITOS_RESERVA = int(os.getenv("CREDITOS_RESERVA", "1500"))    # nunca se planifica gastar esta reserva
+CREDITOS_RENUEVAN = (os.getenv("CREDITOS_RENUEVAN") or "").strip()  # AAAA-MM-DD; vacío = día 1 del mes siguiente
+RITMO_MAX = float(os.getenv("RITMO_MAX", "4.0"))                 # cuánto puede estirar los intervalos como máximo
+# V4.1 · 📰 Capa N: noticias y bajas antes del filtro de la biblioteca
+NOTICIAS_PREVIAS_ON = os.getenv("NOTICIAS_PREVIAS", "true").lower() == "true"
+NOTICIAS_TTL_SEG = int(os.getenv("NOTICIAS_TTL_SEG", "600"))     # una lectura por partido cada 10 min
+NOTICIAS_MAX_CHARS = int(os.getenv("NOTICIAS_MAX_CHARS", "1200"))
+NOTICIAS_VARIABLES = ("lesiones", "rotaciones", "coach_nuevo")
 
 # --- LLAVES DESDE VARIABLES DE ENTORNO (Render -> Environment) ---
 ODDS_API_KEY = (os.getenv("ODDS_API_KEY") or "").strip()
@@ -328,7 +352,7 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
         f"{alerta.get('deporte')}|{alerta.get('mercado')}|"
         f"{alerta.get('cuota_hrb')}|{alerta.get('roi_pct')}|"
         f"{alerta.get('delta_pts')}|{alerta.get('fuente')}|{alerta.get('piso_exigido_pct')}|"
-        f"{alerta.get('roi_calibrado_pct')}|{alerta.get('capa_a')}"
+        f"{alerta.get('roi_calibrado_pct')}|{alerta.get('capa_a')}|{hash(alerta.get('noticias') or '')}"
     )
     if cache_key in AUDIT_CACHE:
         return AUDIT_CACHE[cache_key]
@@ -402,6 +426,12 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
             "4) Si los datos son coherentes entre sí, 'aprobada': true.\n"
             "5) Un solo ROI: si mencionas la ventaja, usa exactamente 'roi_pct'. 'roi_calibrado_pct' es contexto interno: "
             "no lo cites como otro ROI en el resumen.\n"
+            "6) 'noticias' trae bajas y reportes recientes con fuente (ESPN, Covers, RotoWire, Google News). Si una baja "
+            "confirmada de un jugador importante va en contra de la selección (por ejemplo, el equipo elegido pierde a su "
+            "mejor anotador, o en un Over sale un anotador clave) y la 'velocidad linea' de la Capa A no muestra que el "
+            "precio afilado ya se movió a favor, responde 'aprobada': false y nombra la baja en 'motivo_no'. Una baja que "
+            "favorece la selección o que el mercado ya recogió no es motivo para decir NO. Si 'noticias' dice "
+            "'sin reportes', no lo uses como argumento.\n"
             "Responde estrictamente en JSON con las claves: 'aprobada' (boolean), 'resumen' (máximo 2 líneas "
             "técnicas y directas, citando la cuota decimal exacta), 'principio_clave' (ley o concepto de la "
             "biblioteca que respalda el veredicto) y 'motivo_no' (si 'aprobada' es false: la razón concreta "
@@ -439,6 +469,38 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
             "resumen": f"Bloqueada por seguridad ({type(e).__name__}): sin validación de la biblioteca.",
             "principio_clave": "Protección de Bankroll",
         }
+
+
+NOTICIAS_CACHE = {}
+
+
+def noticias_previas(sport: str, ev: dict) -> str:
+    """V4.1 · Capa N: bajas y reportes con fuente de fuentes.py ($0), para que la biblioteca los cruce ANTES de
+    decidir. Usa el mismo contrato que ya usa la Llave 2 (preparar_llave2 → variables con estado CON_FUENTE).
+    Una lectura por partido cada NOTICIAS_TTL_SEG; fuentes.py además guarda su propio caché en el disco."""
+    if not NOTICIAS_PREVIAS_ON or FUENTES is None or not ev.get("id"):
+        return ""
+    c = NOTICIAS_CACHE.get(ev["id"])
+    if c and time.monotonic() - c[0] < NOTICIAS_TTL_SEG:
+        return c[1]
+    txt = ""
+    try:
+        evento = {"id": ev["id"], "sport_key": sport, "home_team": ev.get("home_team"),
+                  "away_team": ev.get("away_team"), "commence_time": ev.get("commence_time")}
+        ficha = FUENTES.preparar_llave2(evento, capa_a={}, prellenado={}) or {}
+        variables = ficha.get("variables") or {}
+        partes = []
+        for k in NOTICIAS_VARIABLES:
+            d = variables.get(k) or {}
+            if d.get("estado") == "CON_FUENTE" and d.get("valor"):
+                partes.append(f"{k.replace('_', ' ')}: {str(d['valor'])[:500]} ({d.get('fuente') or 'fuentes.py'})")
+        txt = " | ".join(partes)[:NOTICIAS_MAX_CHARS]
+    except Exception as e:
+        print(f"[NOTICIAS] {type(e).__name__}: {e}")
+    NOTICIAS_CACHE[ev["id"]] = (time.monotonic(), txt)
+    if len(NOTICIAS_CACHE) > 300:
+        _recortar_dict(NOTICIAS_CACHE, 300)
+    return txt
 
 
 try:
@@ -562,7 +624,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V4.0-ELITE",
+    "version": "V4.1-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -1858,6 +1920,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             factor_nucleo = effective_k_factor
             p_cal, roi_cal, kelly_cal, n_cal, mult_inc = kelly_calibrado(sport, fam, p_est, O, q_push, factor_nucleo)
             capa_a = contexto_capa_a(sport, ev, fam, o["name"], o.get("point"), velocidad)
+            noticias = noticias_previas(sport, ev)          # V4.1 · Capa N antes de la biblioteca
 
             auditoria = auditar_con_biblioteca({
                 "deporte": sport,
@@ -1876,6 +1939,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 "roi_calibrado_pct": round(roi_cal * 100, 1),
                 "p_calibrada": round(p_cal * 100, 1),
                 "capa_a": texto_capa_a(capa_a) or "sin datos",
+                "noticias": noticias or "sin reportes",
             })
 
             aprobada_rag = bool(auditoria.get("aprobada", False))
@@ -2155,6 +2219,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             bloque_8 = notas_alt + notas_otras + [nota_biblioteca]
             if texto_capa_a(capa_a):
                 bloque_8.append(esc(texto_capa_a(capa_a)))
+            if noticias:
+                bloque_8.append(f"📰 Capa N (leída antes de la biblioteca): {esc(noticias[:350])}")
             bloque_8 += notas_sombra
             # 9. Llave 2 y el submercado a vigilar
             if usar_b:
@@ -6646,6 +6712,7 @@ def tareas_fondo():
     V36_STATE["last_bg"] = time.monotonic()
     try:
         meta_set("ultimo_latido", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        foto_creditos()                       # V4.1: gobernador de créditos
     except Exception:
         pass
     try:
@@ -6755,16 +6822,8 @@ def run_cycle(quota_alerted: dict) -> int:
             events = ev = None                # V3.9.9.1: suelta la respuesta de /odds del deporte antes del siguiente
 
             if SMART_SCHEDULING:
-                if mode_label == "TURBO" and hrs_to_next <= TURBO_HORIZON_H:
-                    next_gap = PEAK_INTERVAL
-                elif mode_label == "AHORRO" and hrs_to_next > TURBO_HORIZON_H:
-                    next_gap = QUIET_INTERVAL
-                elif hrs_to_next <= PRE_PARTIDO_H:
-                    next_gap = PEAK_INTERVAL          # V3.9.9: ventana previa al partido siempre a ritmo turbo
-                elif hrs_to_next <= 6.0:
-                    next_gap = max(CHECK_INTERVAL, 1800)
-                else:
-                    next_gap = max(CHECK_INTERVAL, 3600)
+                # V4.1: reloj por cercanía 24/7, estirado solo si el gobernador de créditos lo pide
+                next_gap = gap_por_cercania(hrs_to_next, mode_label) * ritmo_creditos()[0]
                 SPORT_NEXT[sport] = time.monotonic() + max(60, next_gap - 15)
 
         except urllib.error.HTTPError as e:
@@ -6778,6 +6837,7 @@ def run_cycle(quota_alerted: dict) -> int:
         except Exception as e:
             STATE["last_error"] = f"{sport}: {type(e).__name__}: {e}"
             print(f"[{sport}] Error en ciclo: {type(e).__name__}: {e}")
+            SPORT_NEXT[sport] = time.monotonic() + 300     # V4.1: un deporte con error espera 5 min, no cada minuto
 
     quota_alerted["sent"] = False
 
@@ -6791,7 +6851,11 @@ def run_cycle(quota_alerted: dict) -> int:
 
     STATE["last_scan_utc"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
-    if mode_label == "TURBO" and not has_near_game:
+    proximos = [SPORT_NEXT[s] - time.monotonic() for s in SPORTS if s in SPORT_NEXT]
+    if SMART_SCHEDULING and proximos:
+        # V4.1: el ciclo despierta cuando le toca al deporte más cercano (cada deporte lleva su propio reloj)
+        wait = int(max(60, min(max(base_wait, CHECK_INTERVAL), min(proximos) + 5)))
+    elif mode_label == "TURBO" and not has_near_game:
         wait = CHECK_INTERVAL
     elif mode_label == "NORMAL" and has_near_game:
         wait = PEAK_INTERVAL                  # V3.9.9: hay partido cerca → ciclo de 8 min aunque no sea hora pico
@@ -6807,10 +6871,84 @@ def run_cycle(quota_alerted: dict) -> int:
         f"CLV cerrados: {STATE['clv_captured']} (Prom: {STATE['clv_avg_pct']:+.2f}%) | "
         f"Casi: {STATE['near_misses']} | Viejas: {STATE['stale_rejected']} | Desfase: {STATE['skew_rejected']} | "
         f"Dispersión: {STATE['dispersion_rejected']} | Mismo mercado: {STATE['same_market_blocked']} | Saltados gratis: {STATE['sports_skipped_free']} | "
-        f"Capa B: {capa_b_usadas_hoy()}/{CAPA_B_MAX_DIA} | RAM: {ram_mb()} MB"
+        f"Capa B: {capa_b_usadas_hoy()}/{CAPA_B_MAX_DIA} | RAM: {ram_mb()} MB | {texto_ritmo()}"
     )
     limpieza_ram()                            # V3.9.9.1: topes fijos + gc.collect() al cierre de cada ciclo
     return wait
+
+
+# ---------------- V4.1: reloj por cercanía y gobernador de créditos ----------------
+
+def gap_por_cercania(hrs_to_next: float, modo: str) -> int:
+    """Segundos hasta el próximo escaneo de un deporte, según cuánto falta para su próximo partido (24/7)."""
+    if hrs_to_next <= PRE_PARTIDO_H:
+        return GAP_CALIENTE_PICO if modo == "TURBO" else GAP_CALIENTE
+    if hrs_to_next <= GAP_TIBIO_H:
+        return GAP_TIBIO
+    return GAP_LEJOS
+
+
+RITMO_CACHE = {"ts": -1e9, "v": (1.0, None, None)}
+
+
+def _dias_para_renovar() -> int:
+    hoy = datetime.now(ET_TZ).date()
+    try:
+        fin = datetime.strptime(CREDITOS_RENUEVAN, "%Y-%m-%d").date()
+    except ValueError:
+        fin = (hoy.replace(day=28) + timedelta(days=4)).replace(day=1)   # día 1 del mes siguiente
+    return max(1, (fin - hoy).days)
+
+
+def foto_creditos():
+    """Guarda en el disco una foto de los créditos cada 30 min (sobrevive reinicios; máx. ~60 fotos)."""
+    left = STATE.get("credits_left")
+    if left is None:
+        return
+    try:
+        fotos = json.loads(meta_get("creditos_fotos") or "[]")
+    except Exception:
+        fotos = []
+    ahora = time.time()
+    if fotos and ahora - fotos[-1][0] < 1800:
+        return
+    fotos = [f for f in fotos if ahora - f[0] <= 30 * 3600] + [[ahora, int(left)]]
+    meta_set("creditos_fotos", json.dumps(fotos))
+
+
+def ritmo_creditos():
+    """(factor, gasto_24h, presupuesto_dia). factor = 1 si el gasto real de 24 h cabe en el presupuesto;
+    si se adelanta, estira los intervalos en la misma proporción (tope RITMO_MAX)."""
+    if time.monotonic() - RITMO_CACHE["ts"] < 120:
+        return RITMO_CACHE["v"]
+    left = STATE.get("credits_left")
+    factor, gasto, presupuesto = 1.0, None, None
+    if left is not None:
+        disponible = left - CREDITOS_RESERVA
+        presupuesto = max(1.0, disponible / _dias_para_renovar())
+        try:
+            fotos = json.loads(meta_get("creditos_fotos") or "[]")
+        except Exception:
+            fotos = []
+        ahora = time.time()
+        previas = [f for f in fotos if ahora - f[0] >= 20 * 3600]
+        if previas:
+            t0, l0 = min(previas, key=lambda f: abs((ahora - f[0]) - 24 * 3600))
+            horas = (ahora - t0) / 3600.0
+            gasto = max(0.0, (l0 - left) * 24.0 / horas)     # si el plan renovó, l0 < left → gasto 0
+            factor = min(RITMO_MAX, max(1.0, gasto / presupuesto))
+        if disponible <= 0:
+            factor = RITMO_MAX
+    RITMO_CACHE.update(ts=time.monotonic(), v=(factor, gasto, presupuesto))
+    return RITMO_CACHE["v"]
+
+
+def texto_ritmo() -> str:
+    f, gasto, presupuesto = ritmo_creditos()
+    if presupuesto is None:
+        return "Ritmo: sin dato de créditos"
+    g = f"{gasto:,.0f}" if gasto is not None else "midiendo (24 h)"
+    return f"Ritmo: 24h {g} de {presupuesto:,.0f}/día" + (f" · estirado x{f:.2f}" if f > 1.0 else "")
 
 
 # ---------------- V3.9.9.1: memoria estable 24/7 ----------------
@@ -6905,7 +7043,7 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V4.0 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V4.1 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES)) or 'ninguno (rotación estacional pura)'} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
         f"(sube con {RM_GANADAS} de {RM_VENTANA}, descansa con {RM_FALLOS} fallo{'s' if RM_FALLOS != 1 else ''}) · /regla\n"
         f"🧮 Motor V4: <b>{'ON' if MOTOR_V4 else 'OFF'}</b> · Régimen Bayesiano (γ {V4_GAMMA:g} · percentil {V4_PERCENTIL:.0%}) "
@@ -6940,7 +7078,10 @@ def scanner_loop():
         f"Una señal por partido y mercado: <b>{'ON' if ONE_PICK_PER_MARKET else 'OFF'}</b> (excepción desde <b>{SAME_MARKET_OVERRIDE_ROI:.0%}</b> ROI)\n"
         f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro Biblioteca: <b>OBLIGATORIO</b>\n"
         f"CLV + Kelly Dinámico: <b>{'ON' if CLV_ENABLED else 'OFF'}</b> | Persistencia: <b>{esc((DATA_DIR.split() or [DATA_DIR])[0])}</b>\n"
-        f"Turbo Pico: <b>{PEAK_INTERVAL // 60} min</b> | Normal: <b>{CHECK_INTERVAL // 60} min</b> | Ahorro: <b>{QUIET_INTERVAL // 60} min</b> (Modo: <b>{mode_now}</b>)\n"
+        f"⏱️ Reloj por cercanía 24/7: ≤{PRE_PARTIDO_H:g} h <b>{GAP_CALIENTE_PICO // 60} min</b> en pico / "
+        f"<b>{GAP_CALIENTE // 60} min</b> fuera de pico · ≤{GAP_TIBIO_H:g} h <b>{GAP_TIBIO // 60} min</b> · más lejos "
+        f"<b>{GAP_LEJOS // 60} min</b> · gobernador de créditos (reserva {CREDITOS_RESERVA:,}) · {texto_ritmo()} (Modo: <b>{mode_now}</b>)\n"
+        f"📰 Capa N (noticias antes de la biblioteca): <b>{'ON' if (NOTICIAS_PREVIAS_ON and FUENTES is not None) else 'OFF'}</b>\n"
         f"Escalones: 🌱 <b>{MIN_ROI:.1%}</b> | 🌾 <b>{BASE_ROI:.1%}</b> | ⚡ <b>{HIGH_ROI:.0%}</b> | 🔥 <b>{ELITE_ROI:.0%}+</b> | Tope guía: <b>{MAX_STAKE_PCT:.0%}</b> / partido <b>{MAX_EVENT_PCT:.0%}</b>"
     )
     quota_alerted = {"sent": False}
