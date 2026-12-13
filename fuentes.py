@@ -384,7 +384,7 @@ def covers_ncaab() -> dict[str, list[dict]]:
             if not celdas or celdas[0].lower().startswith("no injuries"):
                 continue
             if len(celdas) >= 3 and celdas[0]:
-                bajas.append({"jugador": celdas[0], "pos": celdas[1],
+                bajas.append({"jugador": re.sub(r"\s+", " ", celdas[0]).strip(), "pos": celdas[1],   # V4.2: sin espacios de más
                               "estado": re.sub(r"\s+", " ", celdas[2]),
                               "detalle": "", "fuente": "Covers"})
             elif len(celdas) == 1 and bajas:  # fila de descripción debajo del jugador
@@ -418,7 +418,8 @@ def rotowire_ncaab() -> dict[str, list[dict]]:
         vistos.add(jugador)
         texto = bloque.get_text(" ", strip=True)
         out.setdefault(equipo, []).append({
-            "jugador": jugador, "estado": "", "detalle": texto[:300], "fuente": "RotoWire"})
+            "jugador": re.sub(r"\s+", " ", jugador).strip(), "estado": "",
+            "detalle": re.sub(r"\s+", " ", texto)[:300], "fuente": "RotoWire"})
     return out
 
 
