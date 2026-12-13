@@ -11,7 +11,7 @@ Fuentes (todas $0):
     y lesiones de NBA / NFL / NHL / MLB.
   • CollegeBasketballData (clave gratis, 1,000 consultas/mes): 3 consultas al día
     (stats de equipo, ratings ajustados, stats de jugadores) ≈ 90 al mes.
-  • Covers + RotoWire (páginas abiertas): lesiones de NCAAB, caché de 2 horas.
+  • Covers + RotoWire (páginas abiertas): lesiones de NCAAB, caché de 15 min (V4.1).
   • Google News RSS: incentivos, presión, entrenador, rivalidad, contratos,
     suspensiones e investigaciones (titulares como evidencia).
   • Open-Meteo: clima solo en deportes al aire libre.
@@ -61,7 +61,7 @@ TTL = {
     "summary": 60 * 60,
     "schedule": 24 * 3600,
     "cbbd": 24 * 3600,
-    "lesiones": 2 * 3600,
+    "lesiones": 15 * 60,         # V4.1: Covers, RotoWire y ESPN cada 15 min (Capa N antes de la biblioteca)
     "noticias": 2 * 3600,
     "clima": 3 * 3600,
     "geo": 30 * 24 * 3600,
