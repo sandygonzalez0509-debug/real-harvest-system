@@ -2100,7 +2100,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             regla_bibno = False
             if biblioteca_no and not es_actualizacion:
                 if etiqueta == ETQ_COSECHA and bibno_en_cosecha():
-                    # V4.2: el bloque "NO de la biblioteca" ya es elegible y está en 💵 por la Regla Maestra (5 de 7)
+                    # V4.3: el bloque "NO de la biblioteca" está en 💵 por la Regla Maestra 360°
                     regla_bibno = True
                     motivo_etq = f"📚 bloque NO de la biblioteca graduado (Regla Maestra 360°: {RM_TXT})"
                     notas.append(f"📚 La biblioteca dijo NO, pero su bloque está en 💵: {bibno_texto()}")
@@ -6490,7 +6490,7 @@ def lineas_aprendizaje(solo_cambios: bool = False) -> list:
 MODULOS = {"COMB_CRUZADA": "🎯 Combinadas · Sinergia Cruzada", "COMB_INTERNA": "🎯 Combinadas · Sinergia Interna",
            "FLUJO": "🌊 Canalizador de Flujo Puro",
            "ALT": "📐 Compuerta Alt-Line NCAAB",   # V3.9.9.2: la Regla Maestra abre y cierra la compuerta
-           "BIBNO": "📚 Bloque NO de la biblioteca"}   # V4.2: elegible con 30 cerradas y ROI positivo, luego 5 de 7
+           "BIBNO": "📚 Bloque NO de la biblioteca"}   # V4.3: lo gobierna la Regla Maestra 360°
 
 
 def v42_migrate():
@@ -6549,7 +6549,7 @@ def _rm_decidir(nombre: str, filas: list, estado: str, clave_estado: str, clave_
         meta_set(clave_subio, "0")
         return (f"🔍 <b>{esc(nombre)}</b> hiberna en el disco tras {RM_FALLOS} "
                 f"{'fallo' if RM_FALLOS == 1 else 'fallos seguidos'}; sigue midiéndose en silencio sin dinero real y "
-                f"vuelve sola a 💵 con {RM_GANADAS} de {RM_VENTANA} (su primavera).")
+                f"vuelve sola a 💵 cuando valide otra vez {RM_TXT}.")
     return None
 
 
@@ -6845,7 +6845,7 @@ def _progreso_linea(nombre, fs, estado, origen) -> str:
                 falta.append("ROI positivo")
             if st7[4] is None or st7[4] <= 0:
                 falta.append("CLV positivo")
-            partes.append("5 de 7: " + ("✅ lista" if not falta else "le falta " + ", ".join(falta)))
+            partes.append("camino a 💵: " + ("✅ lista" if not falta else "le falta " + ", ".join(falta)))
         else:
             partes.append(f"en 💵 · baja con {RM_FALLOS} fallo{'s seguidos' if RM_FALLOS != 1 else ''}")
     if st and origen not in ("pilar",):
@@ -6897,7 +6897,7 @@ def lineas_progreso(maximo: int = 12) -> list:
         fs = _filas_modulo(nombre)
         if nombre == "BIBNO" and not bibno_elegible()[0]:
             L.append(f"🔍 <b>{titulo}</b> · activación {bibno_texto()} (con {BIBNO_MIN_N} y ROI positivo pasa a la "
-                     f"Regla Maestra {RM_GANADAS} de {RM_VENTANA})")
+                     f"Regla Maestra 360°: {RM_TXT})")
             continue
         if fs:
             L.append(_progreso_linea(titulo, fs, modulo_estado(nombre), "modulo"))
@@ -6969,7 +6969,7 @@ def registrar_flujo(sport, ev, mkey, fam, o, O, p_est, roi, dp, source, stake_f,
     agendar_cita("f", sig, sport, ev["id"], ev["commence_time"], mkey, fam, o["name"], o.get("point"), O)
     if modulo_estado("FLUJO") != "COSECHA":
         return
-    # V4.2: graduado con la Regla Maestra (5 de 7) → ahora pasa por los mismos filtros de la Cosecha
+    # V4.2/V4.3: graduado con la Regla Maestra 360° → pasa por los mismos filtros de la Cosecha
     motivo_filtro = filtro_cosecha_flujo(sport, ev, mkey, fam, o, O, p_est, roi, source, alt_delta, edad, q_push, velocidad)
     rec = EVENT_ALERTS.get(ev["id"]) or {}
     usado = rec.get("tier_pct_sum", 0.0)
@@ -7248,7 +7248,7 @@ def manejar_comando(texto: str):
                       "/capae — cómo va la Capa E (¿Quién gana y quién pierde?)\n"
                       "/balance — balance integral del ecosistema (el mismo de las 4 AM)\n"
                       "/silencio on|off — Laboratorio silencioso (solo llega la 💵 Cosecha)\n"
-                      "/regla — progreso de cada vertical y módulo hacia 5 de 7\n"
+                      "/regla — progreso de cada patrón hacia 3 de 3 con CLV positivo (Regla Maestra 360°)\n"
                       "/combinadas — récord de las combinadas · /escudo — estado del Escudo de Ganancias")
 
 
@@ -7583,7 +7583,7 @@ def scanner_loop():
             guardar_aprendizaje_extra(avisos)
             enviar_largo("⚖️ <b>REGLA MAESTRA · revisión retroactiva del disco</b>\n" + "\n".join(f"• {x}" for x in avisos))
         else:
-            print("[REGLA MAESTRA] revisión retroactiva: ninguna vertical cumple 5 de 7 todavía.")
+            print(f"[REGLA MAESTRA] revisión retroactiva: ningún patrón cumple {RM_TXT} todavía.")
     except Exception as e:
         print(f"[REGLA MAESTRA] arranque: {type(e).__name__}: {e}")
     iniciar_capa_b()
@@ -7595,8 +7595,8 @@ def scanner_loop():
         f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES)) or 'ninguno (rotación estacional pura)'} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
         f"(360°: sube con {RM_TXT} en el lado directo o en el ESPEJO · entra en Escudo y pasa a Nivel 1 tras su primer "
         f"acierto · hiberna con 1 fallo en Cosecha) · /regla\n"
-        f"🧮 Motor V4: <b>{'ON' if MOTOR_V4 else 'OFF'}</b> · Régimen Bayesiano (γ {V4_GAMMA:g} · percentil {V4_PERCENTIL:.0%}) "
-        f"decide qué vertical está en 💵 · Flujo y Combinadas: f = min({V4_TECHO_POS:.0%}, {V4_FRACCION_KELLY:g} · s_v · Kelly)\n"
+        f"⚖️ Regla Maestra 360°: <b>{'ON' if RM360_ON else 'OFF'}</b> · decide el ascenso y el descenso de todas las verticales "
+        f"(lado directo y 🪞 ESPEJO) y de los módulos · sube con {RM_TXT} · hiberna con 1 fallo en Cosecha\n"
         f"🪜 Escalera Firme de Cosecha Validada: <b>{'ON' if ESCALERA_ON else 'OFF'}</b> · Nivel 1 <b>${escalera_monto('n1'):,.2f}</b> · "
         f"Nivel 2 <b>${escalera_monto('n2'):,.2f}</b> (Doble Llave media o alta · ROI calibrado {ESCALERA_ROI_N2:.1%}+) · "
         f"Nivel 3 <b>${escalera_monto('n3'):,.2f}</b> (Doble Llave alta + colchón Capa A {CAPA_A_COLCHON:g}+ pts · ROI calibrado "
@@ -7623,7 +7623,7 @@ def scanner_loop():
         f"🧩 fuentes.py: <b>{'ON' if FUENTES is not None else 'OFF'}</b> · la Llave 2 recibe datos directos y busca solo lo que falta · sin datos → SIN COBERTURA\n"
         f"🔑 Doble Llave: Capa A (ESPN) + Capa B ({CAPA_B_MODEL} + biblioteca rh-libros-v2 + búsqueda web, máx {CAPA_B_MAX_DIA}/día) → 💵💵 · "
         f"alternativas NCAAB ≤ {ALT_MAX_COSECHA:g} pts → 💵 (tope Micro) · 📐 Compuerta Alt-Line hasta Δ{ALT_MAX_COMPUERTA:g}: "
-        f"<b>{'ABIERTA' if compuerta_alt_abierta() else 'en 🔍 (5 de 7)'}</b>\n"
+        f"<b>{'ABIERTA' if compuerta_alt_abierta() else f'en 🔍 ({RM_TXT})'}</b>\n"
         f"Una señal por partido y mercado: <b>{'ON' if ONE_PICK_PER_MARKET else 'OFF'}</b> (excepción desde <b>{SAME_MARKET_OVERRIDE_ROI:.0%}</b> ROI)\n"
         f"Objetivo: Hard Rock FL | De-vig: <b>{DEVIG_METHOD.upper()}</b> | Alt-Line: <b>{'ON' if ALT_LINE_ENABLED else 'OFF'}</b> | Filtro Biblioteca: <b>OBLIGATORIO</b>\n"
         f"CLV + Kelly Dinámico: <b>{'ON' if CLV_ENABLED else 'OFF'}</b> | Persistencia: <b>{esc((DATA_DIR.split() or [DATA_DIR])[0])}</b>\n"
