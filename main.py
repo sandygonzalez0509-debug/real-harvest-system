@@ -1,4 +1,11 @@
 """
+V4.3.3 ÉLITE (13 dic 2026) — ideas de Sandy:
+1) 🔑 Llave 2 quirúrgica: la biblioteca (gpt-4o) dice NO solo ante datos duros objetivos (baja confirmada de último
+   minuto que el mercado no refleja, línea desfasada o rota, cuota vieja). La Llave 2 web solo baja a 🔍 si lo que va en
+   contra es un dato duro (lesiones o movimiento de línea). Capa A, TV nacional y eficiencia percibida = contexto (Capa D).
+2) 🐺 Competidor B: underdogs moderados +110 a +200 con ventaja de precio, medidos en silencio en /var/data/v2 con su
+   propio CLV de cierre; suben a 💵 con la misma Regla Maestra 360° estricta, entran en Escudo e hibernan con 1 fallo.
+Motor de captura, Regla Maestra 360° estricta, Escalera y topes (una entrada por partido, 10% y 30%) intactos.
 V4.3.2 ÉLITE (13 dic 2026) — Validación estricta de la Regla Maestra 360° (decisión de Sandy): un patrón sube a 💵
 solo con 3 de 3 victorias seguidas donde los 3 partidos tienen CLV real medido al cierre y su promedio es ≥ 0.0%.
 Un partido sin CLV se ignora por completo (no suma como victoria, no gradúa). Hibernación y protecciones intactas.
@@ -263,6 +270,13 @@ COMB_ROI_PIEZA_MAX = float(os.getenv("COMB_ROI_PIEZA_MAX", "0.05"))
 COMB_MAX_DIA = int(os.getenv("COMB_MAX_DIA", "4"))
 FLUJO_ON = os.getenv("FLUJO_PURO", "true").lower() == "true"
 FLUJO_DP_MIN = float(os.getenv("FLUJO_DP_MIN", "0.015"))   # el precio afilado se movió 1.5+ puntos de probabilidad
+# V4.3.3 · 🐺 Competidor B (idea de Sandy): underdogs moderados +110 a +200 con ventaja de precio, en paralelo al Ecosistema A
+DOG_ON = os.getenv("COMPETIDOR_B", "true").lower() == "true"
+DOG_CUOTA_MIN = float(os.getenv("DOG_CUOTA_MIN", "2.10"))    # +110
+DOG_CUOTA_MAX = float(os.getenv("DOG_CUOTA_MAX", "3.00"))    # +200
+DOG_ROI_MIN = float(os.getenv("DOG_ROI_MIN", "0.015"))      # ventaja de precio mínima frente al precio justo
+# V4.3.3 · 🔑 Llave 2 quirúrgica: solo estas variables (datos duros) pueden frenar una señal
+LLAVE2_DUROS = ("lesiones", "movimiento_linea")
 PRE_PARTIDO_H = float(os.getenv("PRE_PARTIDO_H", "2.0"))   # ventana previa al partido con escaneo turbo
 # V4.1 · ⏱️ Reloj por cercanía (cada deporte según su próximo partido, 24/7)
 GAP_CALIENTE_PICO = int(os.getenv("GAP_CALIENTE_PICO", "180"))   # partido a ≤ PRE_PARTIDO_H y hora pico: 3 min
@@ -460,27 +474,29 @@ def auditar_con_biblioteca(alerta: dict) -> dict:
             "de la biblioteca. Reglas:\n"
             "1) Usa solo los números de SEÑAL. La cuota es exactamente 'cuota_dec' (y 'cuota_hrb' en americano): "
             "nunca menciones otra cuota, probabilidad o ROI distinto a los que recibes.\n"
-            "2) Evalúa si la ventaja es real con los principios de la biblioteca: fuente afilada, tamaño de la "
-            "ventaja frente al 'piso_exigido_pct', la calibración en vivo ('roi_calibrado_pct'), la coherencia con "
-            "la Capa A ('capa_a': ritmo, descanso, gira y la proyección de total o margen frente a la línea) y el "
-            "tipo de mercado.\n"
-            "3) Responde 'aprobada': false cuando un dato concreto contradiga la ventaja: el ROI calibrado queda "
-            "por debajo del piso; la Capa A va claramente contra la selección (ritmo = contradice y la proyección "
-            "queda del otro lado de la línea por varios puntos); o los principios indican que esa ventaja suele "
-            "ser error de medición en ese mercado.\n"
-            "4) Si los datos son coherentes entre sí, 'aprobada': true.\n"
+            "2) La ventaja de precio de la Primera Llave es la base: por defecto 'aprobada': true. Usa los principios "
+            "de la biblioteca para explicar la señal en el resumen.\n"
+            "3) V4.3.3 · LLAVE QUIRÚRGICA: responde 'aprobada': false EXCLUSIVAMENTE ante uno de estos tres datos duros "
+            "objetivos: (a) una baja confirmada de último minuto en contra de la selección que el mercado todavía no "
+            "refleja (ver regla 6); (b) una línea desfasada o rota: la línea o la cuota de Hard Rock no corresponde al "
+            "mercado afilado (por ejemplo 'roi_pct' por encima de 'roi_sospechoso_pct' con fuente de consenso o pocas "
+            "casas, o una línea claramente distinta a la del mercado), señal de error de la casa y no de ventaja real; "
+            "(c) una cuota vieja: 'edad_cuota_seg' supera 'edad_max_seg'.\n"
+            "4) Todo lo demás es CONTEXTO INFORMATIVO y nunca es motivo de NO: la Capa A ('capa_a': ritmo, descanso, "
+            "gira, TV nacional, proyección), el 'roi_calibrado_pct' frente al 'piso_exigido_pct', la eficiencia "
+            "percibida del mercado y los principios generales de la biblioteca. Puedes mencionarlos en el resumen.\n"
             "5) Un solo ROI: si mencionas la ventaja, usa exactamente 'roi_pct'. 'roi_calibrado_pct' es contexto interno: "
             "no lo cites como otro ROI en el resumen.\n"
             "6) 'noticias' trae bajas y reportes recientes con fuente (ESPN, Covers, RotoWire, Google News). Si una baja "
             "confirmada de un jugador importante va en contra de la selección (por ejemplo, el equipo elegido pierde a su "
             "mejor anotador, o en un Over sale un anotador clave) y la 'velocidad linea' de la Capa A no muestra que el "
             "precio afilado ya se movió a favor, responde 'aprobada': false y nombra la baja en 'motivo_no'. Una baja que "
-            "favorece la selección o que el mercado ya recogió no es motivo para decir NO. Si 'noticias' dice "
-            "'sin reportes', no lo uses como argumento.\n"
+            "favorece la selección o que el mercado ya recogió no es motivo para decir NO. Una duda, un rumor o un "
+            "'probable' tampoco: solo bajas confirmadas. Si 'noticias' dice 'sin reportes', no lo uses como argumento.\n"
             "Responde estrictamente en JSON con las claves: 'aprobada' (boolean), 'resumen' (máximo 2 líneas "
             "técnicas y directas, citando la cuota decimal exacta), 'principio_clave' (ley o concepto de la "
-            "biblioteca que respalda el veredicto) y 'motivo_no' (si 'aprobada' es false: la razón concreta "
-            "en una frase; si es true: cadena vacía)."
+            "biblioteca que respalda el veredicto) y 'motivo_no' (si 'aprobada' es false: el dato duro concreto "
+            "—baja confirmada, línea desfasada o cuota vieja— en una frase; si es true: cadena vacía)."
         )
         chat_resp = oai_client.chat.completions.create(
             model="gpt-4o",
@@ -670,7 +686,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V4.3.2-ELITE",
+    "version": "V4.3.3-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -1685,7 +1701,8 @@ def rehydrate_memory_from_db():
             continue
         rec = EVENT_ALERTS.setdefault(r["event_id"], {"picks": [], "stake_sum": 0.0, "commence": commence})
         if not any(l.get("sig") == r["sig"] for l in rec.get("lados", [])):
-            rec.setdefault("lados", []).append({"fam": r["fam"], "sel": r["seleccion"], "cosecha": True, "rh_id": "FLUJO",
+            rh_f = "DOG" if str(r["sig"]).startswith("dog|") else "FLUJO"      # V4.3.3: Competidor B
+            rec.setdefault("lados", []).append({"fam": r["fam"], "sel": r["seleccion"], "cosecha": True, "rh_id": rh_f,
                                                 "texto": _sel_txt(r["seleccion"], r["linea"], r["fam"]), "sig": r["sig"]})
             if br > 0:
                 rec["tier_pct_sum"] = rec.get("tier_pct_sum", 0.0) + float(r["stake_usd"]) / br
@@ -1926,6 +1943,11 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 registrar_flujo(sport, ev, mkey, fam, o, O, p_est, roi, LAST_DP.get((ev["id"], mkey, o["name"]), 0.0),
                                 source, stake_f, now_utc, alt_delta=alt_delta, edad=age_t, q_push=q_push,
                                 velocidad=velocidad)
+            # V4.3.3: 🐺 Competidor B (underdogs +110 a +200 con ventaja de precio, en paralelo al Ecosistema A)
+            if (DOG_ON and DOG_CUOTA_MIN - 1e-9 <= O <= DOG_CUOTA_MAX + 1e-9 and roi >= DOG_ROI_MIN
+                    and not is_period and alt_delta == 0):
+                registrar_underdog(sport, ev, mkey, fam, o, O, p_est, roi, source, now_utc, edad=age_t,
+                                   q_push=q_push, velocidad=velocidad)
             if p_req > 1.0 or roi < NEAR_MISS_ROI:
                 continue
 
@@ -2021,6 +2043,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 "p_calibrada": round(p_cal * 100, 1),
                 "capa_a": texto_capa_a(capa_a) or "sin datos",
                 "noticias": noticias or "sin reportes",
+                "edad_cuota_seg": age_t, "edad_max_seg": age_limit,           # V4.3.3: datos duros (cuota vieja)
+                "roi_sospechoso_pct": round(SUSPECT_ROI * 100, 1),            # V4.3.3: datos duros (línea rota)
             })
 
             aprobada_rag = bool(auditoria.get("aprobada", False))
@@ -3012,16 +3036,23 @@ def exportar_csv() -> bytes:
         clv = _clv_limpio(r)
         st = float(r["stake_usd"] or 0.0)
         motivo = (r["motivo"] or "") if "motivo" in keys else ""
+        es_dog = str(r["sig"]).startswith("dog|")                         # V4.3.3: 🐺 Competidor B
+        if es_dog:
+            etq_csv = "COMPETIDOR B" if st > 0 else "COMPETIDOR B (silencio)"
+            nota_csv = f"underdog +110 a +200 · ROI {float(r['roi'] or 0) * 100:+.1f}%"
+        else:
+            etq_csv = "FLUJO PURO" if st > 0 else "FLUJO (silencio)"
+            nota_csv = f"movimiento afilado {float(r['dp'] or 0) * 100:+.1f} pts"
         w.writerow([
             com.astimezone(ET_TZ).strftime("%Y-%m-%d %H:%M") if com else "", "", liga_corta(r["deporte"]), r["juego"],
             (r["mercado"] or "").upper(), _sel_txt(r["seleccion"], r["linea"], r["fam"]),
-            dec_a_am(float(r["cuota"])), "FLUJO PURO" if st > 0 else "FLUJO (silencio)", f"{float(r['roi'] or 0) * 100:.2f}%",
+            dec_a_am(float(r["cuota"])), etq_csv, f"{float(r['roi'] or 0) * 100:.2f}%",
             f"{clv * 100:+.2f}%" if clv is not None else "", ("SÍ" if clv > 0 else "NO") if clv is not None else "",
             f"{st:.2f}", r["resultado"] or "PENDIENTE",
             f"{float(r['neto_usd']):.2f}" if (r["neto_usd"] is not None and st > 0) else ("0.00" if r["resultado"] in CERRADAS else ""),
             (f"{float(r['linea_cierre']):g}" if r["linea_cierre"] is not None else ""),
             (dec_a_am(float(r["cuota_cierre"])) if r["cuota_cierre"] else ""),
-            r["fuente_cierre"] or "", "", "", "", f"movimiento afilado {float(r['dp'] or 0) * 100:+.1f} pts",
+            r["fuente_cierre"] or "", "", "", "", nota_csv,
             "COSECHA" if st > 0 else "LABORATORIO", motivo, "", "", "",
             (r["marcador"] or "") if "marcador" in keys else "",
         ])
@@ -5715,10 +5746,14 @@ def procesar_job_b(job: dict):
     n_fuente = sum(1 for k, _ in VARIABLES_B if tags[k] != "sin confirmar")
     ver, conf = _etiqueta_honesta(ver, conf, n_fuente)
     ver, conf, regla_alta = confianza_alta_precisa(ver, conf, tags, job.get("mercado"), n_fuente)
-    # V3.9.5 (mejora 3): contexto fuerte en contra con confianza alta → 🔍 LABORATORIO, siempre
-    bajada = ver == "CONTRADICE" and conf == "alta"
+    # V3.9.5 (mejora 3) + V4.3.3 (Llave 2 quirúrgica, decisión de Sandy): en contra con confianza alta → 🔍 solo si
+    # el freno es un dato duro (baja confirmada o movimiento de línea). El resto queda como contexto en la Capa D.
+    duros = [k for k in LLAVE2_DUROS if tags.get(k) == "en contra"]
+    bajada = ver == "CONTRADICE" and conf == "alta" and bool(duros)
     if bajada:
-        aplicar_llave2_en_contra(job)
+        aplicar_llave2_en_contra(job, f"Llave 2 contradice con dato duro ({', '.join(d.replace('_', ' ') for d in duros)})")
+    elif ver == "CONTRADICE" and conf == "alta":
+        print(f"[LLAVE 2] {job.get('juego')}: contradice por contexto general → solo informativo (Capa D), la señal sigue")
     # V3.9.8: Capa E "¿Quién gana y quién pierde?" (misma llamada, sin costo extra)
     ce = datos.get("capa_e") if isinstance(datos.get("capa_e"), dict) else {}
     prob_e = None
@@ -6400,10 +6435,10 @@ def balance_4am() -> str:
     except Exception as e:
         print(f"[BALANCE] señales: {type(e).__name__}: {e}")
     try:
-        for r in v36_rows("SELECT juego, seleccion, linea, fam, cuota, stake_usd, neto_usd, resultado, marcador, commence_utc "
+        for r in v36_rows("SELECT sig, juego, seleccion, linea, fam, cuota, stake_usd, neto_usd, resultado, marcador, commence_utc "
                           "FROM flujo WHERE COALESCE(stake_usd, 0) > 0 AND resultado IN ('GANADA','PERDIDA','PUSH') "
                           "AND settled_utc >= ?", (desde,)):
-            cos.append({"origen": "🌊 Flujo", "juego": r["juego"], "fam": r["fam"],
+            cos.append({"origen": "🐺 Competidor B" if str(r["sig"]).startswith("dog|") else "🌊 Flujo", "juego": r["juego"], "fam": r["fam"],
                         "sel": _sel_txt(r["seleccion"], r["linea"], r["fam"]), "cuota": float(r["cuota"]),
                         "stake": float(r["stake_usd"] or 0), "neto": float(r["neto_usd"] or 0), "res": r["resultado"],
                         "marcador": r["marcador"] or "", "com": r["commence_utc"] or ""})
@@ -6420,7 +6455,7 @@ def balance_4am() -> str:
     except Exception as e:
         print(f"[BALANCE] espejo: {type(e).__name__}: {e}")
     cos.sort(key=lambda x: x["com"])
-    L.append("💵 <b>Cosecha de las últimas 24 h</b> (señales, 🌊 Flujo Puro y 🪞 Espejo con dinero real)")
+    L.append("💵 <b>Cosecha de las últimas 24 h</b> (señales, 🌊 Flujo Puro, 🐺 Competidor B y 🪞 Espejo con dinero real)")
     if cos:
         g = sum(1 for r in cos if r["res"] == "GANADA")
         p = sum(1 for r in cos if r["res"] == "PERDIDA")
@@ -6499,14 +6534,16 @@ def lineas_aprendizaje(solo_cambios: bool = False) -> list:
 MODULOS = {"COMB_CRUZADA": "🎯 Combinadas · Sinergia Cruzada", "COMB_INTERNA": "🎯 Combinadas · Sinergia Interna",
            "FLUJO": "🌊 Canalizador de Flujo Puro",
            "ALT": "📐 Compuerta Alt-Line NCAAB",   # V3.9.9.2: la Regla Maestra abre y cierra la compuerta
-           "BIBNO": "📚 Bloque NO de la biblioteca"}   # V4.3: lo gobierna la Regla Maestra 360°
+           "BIBNO": "📚 Bloque NO de la biblioteca",
+           "DOG": "🐺 Competidor B · Underdogs +110 a +200"}   # V4.3.3: compite en paralelo con el Ecosistema A   # V4.3: lo gobierna la Regla Maestra 360°
 
 
 def v42_migrate():
     """V4.2: marcador en sombra y flujo; motivo en flujo (por qué una entrada graduada se quedó en silencio)."""
     for tabla, cols in (("sombra", {"marcador": "TEXT", "stake_usd": "REAL", "neto_usd": "REAL", "tg_msg_id": "INTEGER",
                                     "estado": "TEXT"}),                       # V4.3: 🪞 ESPEJO con dinero real
-                        ("flujo", {"marcador": "TEXT", "motivo": "TEXT"})):
+                        ("flujo", {"marcador": "TEXT", "motivo": "TEXT",
+                                   "modulo": "TEXT"})):                     # V4.3.3: FLUJO o DOG (Competidor B)
         try:
             existentes = _columnas(tabla)
         except Exception:
@@ -6615,7 +6652,11 @@ def _filas_modulo(nombre: str) -> list:
                             (ETQ_COSECHA, ALT_MAX_COMPUERTA))
         elif nombre == "FLUJO":
             rows = v36_rows("SELECT resultado, cuota, clv_pct, CASE WHEN COALESCE(stake_usd, 0) > 0 THEN 1 ELSE 0 END "
-                            "AS inv FROM flujo WHERE resultado IN ('GANADA','PERDIDA','PUSH') "
+                            "AS inv FROM flujo WHERE COALESCE(modulo, 'FLUJO') = 'FLUJO' "
+                            "AND resultado IN ('GANADA','PERDIDA','PUSH') ORDER BY commence_utc, created_utc")
+        elif nombre == "DOG":
+            rows = v36_rows("SELECT resultado, cuota, clv_pct, CASE WHEN COALESCE(stake_usd, 0) > 0 THEN 1 ELSE 0 END "
+                            "AS inv FROM flujo WHERE modulo = 'DOG' AND resultado IN ('GANADA','PERDIDA','PUSH') "
                             "ORDER BY commence_utc, created_utc")
         else:
             tipo = "CRUZADA" if nombre == "COMB_CRUZADA" else "INTERNA"
@@ -6982,6 +7023,7 @@ def filtro_cosecha_flujo(sport, ev, mkey, fam, o, O, p_est, roi, source, alt_del
         "kelly_pct": 0.0, "piso_exigido_pct": round((COSECHA_ROI_MIN + piso_offset(sport, fam)) * 100, 1),
         "roi_calibrado_pct": round(roi_cal * 100, 1), "p_calibrada": round(p_est * 100, 1),
         "capa_a": texto_capa_a(capa_a) or "sin datos", "noticias": noticias_previas(sport, ev) or "sin reportes",
+        "edad_cuota_seg": edad, "edad_max_seg": MAX_AGE_SEC, "roi_sospechoso_pct": round(SUSPECT_ROI * 100, 1),
     })
     if not aud.get("aprobada", False) and not bibno_en_cosecha():
         return f"{BIBNO_PREFIJO}: " + str(aud.get("motivo_no") or aud.get("resumen") or "sin respaldo")[:200]
@@ -7048,6 +7090,98 @@ def registrar_flujo(sport, ev, mkey, fam, o, O, p_est, roi, dp, source, stake_f,
         rec["tier_pct_sum"] = rec.get("tier_pct_sum", 0.0) + pct
         # V4.2: queda registrado como la entrada 💵 del partido (GIRO y CORRELACIÓN lo ven)
         rec.setdefault("lados", []).append({"fam": fam, "sel": o["name"], "cosecha": True, "rh_id": "FLUJO",
+                                            "texto": _sel_txt(o["name"], o.get("point"), fam), "sig": sig})
+
+
+# ---------------- 🐺 Competidor B · Underdogs +110 a +200 (V4.3.3, idea de Sandy) ----------------
+
+def filtro_cosecha_underdog(sport, ev, mkey, fam, o, O, p_est, roi, source, edad, q_push, velocidad):
+    """Ya graduado, cada entrada del Competidor B respeta una entrada por partido y la biblioteca quirúrgica
+    (solo datos duros). Devuelve None si puede invertir, o el motivo por el que se queda midiéndose en silencio."""
+    rec = EVENT_ALERTS.get(ev["id"]) or {}
+    if rec.get("tier_pct_sum", 0.0) > 0 or any(l.get("cosecha") for l in rec.get("lados", [])):
+        return "una sola entrada por partido: este partido ya tiene su 💵"
+    try:
+        ya = v36_rows("SELECT COUNT(*) AS c FROM flujo WHERE event_id = ? AND COALESCE(stake_usd, 0) > 0", (ev["id"],))
+        if ya and int(ya[0]["c"] or 0) > 0:
+            return "una sola entrada por partido: este partido ya tiene una entrada del Flujo o del Competidor B"
+    except Exception:
+        pass
+    _, tier = classify_tier(roi)
+    capa_a = contexto_capa_a(sport, ev, fam, o["name"], o.get("point"), velocidad)
+    linea_str = "" if o.get("point") is None else (f" {o['point']:g}" if fam == "totals" else f" {o['point']:+g}")
+    aud = auditar_con_biblioteca({
+        "deporte": sport, "mercado": f"{mkey.upper()} -> {o['name']}{linea_str}", "cuota_hrb": dec_a_am(O),
+        "cuota_dec": round(O, 2), "p_imp_hrb": round(100.0 / O, 1), "p_ref": round(p_est * 100, 1), "fuente": source,
+        "n_casas": 0, "roi_pct": round(roi * 100, 1), "nivel": tier, "delta_pts": 0.0, "kelly_pct": 0.0,
+        "piso_exigido_pct": round(DOG_ROI_MIN * 100, 1), "roi_calibrado_pct": round(roi * 100, 1),
+        "p_calibrada": round(p_est * 100, 1), "capa_a": texto_capa_a(capa_a) or "sin datos",
+        "noticias": noticias_previas(sport, ev) or "sin reportes",
+        "edad_cuota_seg": edad, "edad_max_seg": MAX_AGE_SEC, "roi_sospechoso_pct": round(SUSPECT_ROI * 100, 1),
+    })
+    if not aud.get("aprobada", False):
+        return "📚 la biblioteca dice NO (dato duro): " + str(aud.get("motivo_no") or aud.get("resumen") or "sin respaldo")[:200]
+    return None
+
+
+def registrar_underdog(sport, ev, mkey, fam, o, O, p_est, roi, source, now_utc, edad=None, q_push=0.0,
+                       velocidad="sin datos"):
+    """Guarda en silencio (/var/data/v2, tabla flujo con modulo = 'DOG') cada underdog moderado con ventaja de precio;
+    su CLV se mide en las mismas citas de cierre. Graduado con la Regla Maestra 360° estricta, entra en 💵 con el
+    Escudo y todos los topes de protección."""
+    sig = f"dog|{ev['id']}|{mkey}|{o['name']}|{o.get('point')}"
+    try:
+        n = v36_exec("""INSERT OR IGNORE INTO flujo (sig, created_utc, event_id, deporte, juego, commence_utc, mercado, fam,
+                        seleccion, linea, cuota, p_ref, roi, dp, fuente, estado, modulo)
+                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     (sig, now_utc.isoformat(timespec="seconds"), ev["id"], sport, f"{ev['away_team']} @ {ev['home_team']}",
+                      ev["commence_time"], mkey, fam, o["name"], o.get("point"), round(O, 4), round(p_est, 4),
+                      round(roi, 4), round(LAST_DP.get((ev["id"], mkey, o["name"]), 0.0), 4), source,
+                      modulo_estado("DOG"), "DOG"))
+    except Exception as e:
+        print(f"[COMPETIDOR B] {type(e).__name__}: {e}")
+        return
+    if not n:
+        return
+    agendar_cita("f", sig, sport, ev["id"], ev["commence_time"], mkey, fam, o["name"], o.get("point"), O)
+    if modulo_estado("DOG") != "COSECHA":
+        return
+    motivo_filtro = filtro_cosecha_underdog(sport, ev, mkey, fam, o, O, p_est, roi, source, edad, q_push, velocidad)
+    rec = EVENT_ALERTS.get(ev["id"]) or {}
+    usado = rec.get("tier_pct_sum", 0.0)
+    if not motivo_filtro:
+        usd, pct, nivel_d, motivo_monto = motor_escalera(usado, rm360_nivel_entrada("MOD|DOG"))
+        plano = nivel_d == "escudo"
+        if motivo_monto or usd <= 0:
+            motivo_filtro = motivo_monto or "sin monto para invertir"
+    if motivo_filtro:
+        try:
+            v36_exec("UPDATE flujo SET estado = 'FILTRADO', motivo = ? WHERE sig = ?", (motivo_filtro[:300], sig))
+        except Exception as e:
+            print(f"[COMPETIDOR B] motivo: {type(e).__name__}: {e}")
+        print(f"[COMPETIDOR B] en silencio · {ev['away_team']} @ {ev['home_team']} {o['name']} {o.get('point')} → {motivo_filtro}")
+        return
+    linea_txt = "" if o.get("point") is None else (f" {o['point']:g}" if fam == "totals" else f" {o['point']:+g}")
+    etq_mercado = {"spreads": "SPREAD", "totals": "TOTALS", "h2h": "MONEYLINE"}.get(fam, mkey.upper())
+    com = parse_iso(ev["commence_time"])
+    msg = "\n".join([
+        f"<b>🐺 COMPETIDOR B · UNDERDOG · {'🛡️ ESCUDO' if plano else 'COSECHA'}</b>",
+        "💵 <b>COSECHA · INVERSIÓN VALIDADA</b> (módulo graduado con la Regla Maestra 360°)",
+        f"🕒 <b>{hora_inicio_miami(com) if com else ''}</b>",
+        f"{icono_deporte(sport)} <b>{esc(liga_corta(sport))} · {esc(ev['away_team'])} @ {esc(ev['home_team'])}</b>",
+        f"🎯 <b>{etq_mercado} · {esc(o['name'])}{esc(linea_txt)} @ {dec_a_am(O)}</b> en Hard Rock",
+        f"💵 <b>Invertir: ${usd:,.2f} · {pct:.2%}</b>",
+        "",
+        f"• Underdog moderado con ventaja de precio: ROI estimado {roi:+.1%} frente al precio justo ({esc(source)})",
+        f"• {RM_TXT} · biblioteca quirúrgica sin datos duros en contra · una entrada por partido",
+        f"• {texto_escudo()}" + (f" · 🛡️ bajo el pico: tope {ESCUDO_PISO_PCT:.1%}" if bajo_el_pico() else ""),
+    ])
+    mid = send_telegram_id(msg)
+    if mid:
+        v36_exec("UPDATE flujo SET stake_usd = ?, tg_msg_id = ?, estado = 'COSECHA' WHERE sig = ?", (usd, mid, sig))
+        rec = EVENT_ALERTS.setdefault(ev["id"], {"picks": [], "stake_sum": 0.0, "commence": com})
+        rec["tier_pct_sum"] = rec.get("tier_pct_sum", 0.0) + pct
+        rec.setdefault("lados", []).append({"fam": fam, "sel": o["name"], "cosecha": True, "rh_id": "DOG",
                                             "texto": _sel_txt(o["name"], o.get("point"), fam), "sig": sig})
 
 
@@ -7266,7 +7400,8 @@ def manejar_comando(texto: str):
     elif cmd == "/balance":
         enviar_largo(balance_4am())
     elif cmd == "/regla":
-        enviar_largo(f"⚖️ <b>REGLA MAESTRA 360° · progreso</b> (sube con {RM_TXT}, hiberna con 1 fallo en Cosecha)\n"
+        enviar_largo(f"⚖️ <b>REGLA MAESTRA 360° · progreso</b> (sube con {RM_TXT}, hiberna con 1 fallo en Cosecha · "
+                     f"Ecosistema A y 🐺 Competidor B compiten con la misma regla)\n"
                      + "\n".join(f"• {x}" for x in lineas_progreso(20)))
     elif cmd == "/combinadas":
         enviar_largo("🎯 <b>COMBINADAS</b>\n" + "\n".join(f"• {x}" for x in (lineas_combinadas() or ["sin datos todavía"])))
@@ -7286,7 +7421,7 @@ def manejar_comando(texto: str):
                       "/capae — cómo va la Capa E (¿Quién gana y quién pierde?)\n"
                       "/balance — balance integral del ecosistema (el mismo de las 4 AM)\n"
                       "/silencio on|off — Laboratorio silencioso (solo llega la 💵 Cosecha)\n"
-                      f"/regla — progreso de cada patrón hacia {RM_TXT} (Regla Maestra 360°)\n"
+                      f"/regla — progreso de cada patrón hacia {RM_TXT} (Regla Maestra 360°, incluye 🐺 Competidor B)\n"
                       "/combinadas — récord de las combinadas · /escudo — estado del Escudo de Ganancias")
 
 
@@ -7621,14 +7756,15 @@ def scanner_loop():
             guardar_aprendizaje_extra(avisos)
             enviar_largo("⚖️ <b>REGLA MAESTRA · revisión retroactiva del disco</b>\n" + "\n".join(f"• {x}" for x in avisos))
         else:
-            print(f"[REGLA MAESTRA] revisión retroactiva: ningún patrón cumple {RM_TXT} todavía.")
+            print(f"[REGLA MAESTRA] revisión retroactiva: ningún patrón cumple {RM_TXT} todavía "
+                  f"(Ecosistema A y 🐺 Competidor B {modulo_estado('DOG')}).")
     except Exception as e:
         print(f"[REGLA MAESTRA] arranque: {type(e).__name__}: {e}")
     iniciar_capa_b()
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V4.3.2 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V4.3.3 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"🛡️ Escudo manda: bajo el pico, Escalera en escalón Escudo y toda 💵 con tope {ESCUDO_PISO_PCT:.1%} · 🌊 Flujo con filtros de la Cosecha y una entrada por partido · 📚 bloque NO de la biblioteca: {bibno_texto()}\n"
         f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES)) or 'ninguno (rotación estacional pura)'} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
         f"(360°: sube con {RM_TXT} en el lado directo o en el ESPEJO · entra en Escudo y pasa a Nivel 1 tras su primer "
@@ -7654,7 +7790,12 @@ def scanner_loop():
         f"📏 Pisos dinámicos: <b>{'ON' if PISOS_AUTO_ON else 'OFF'}</b> · un paso por noche en el cierre · piso duro {PISO_DURO:.1%}\n"
         f"🧭 Capa E (¿Quién gana y quién pierde?): <b>{('FILTRO OFICIAL' if capa_e_activa() else 'MIDIENDO') if CAPA_E_ON else 'OFF'}</b>"
         f" · dentro de la Llave 2 · se vuelve filtro con {CAPA_E_N}+ cerradas a favor · /capae\n"
-        f"🔑 Llave 2: tope diario vigente <b>{CAPA_B_MAX_DIA}</b> consultas\n"
+        f"🔑 Llave 2: tope diario vigente <b>{CAPA_B_MAX_DIA}</b> consultas · 🔪 quirúrgica: solo frena con datos duros "
+        f"(baja confirmada que el mercado no refleja, línea desfasada o rota, cuota vieja) · Capa A y factores generales = "
+        f"contexto en la Capa D\n"
+        f"🐺 Competidor B (underdogs {dec_a_am(DOG_CUOTA_MIN)} a {dec_a_am(DOG_CUOTA_MAX)} · ROI {DOG_ROI_MIN:.1%}+): "
+        f"<b>{'ON' if DOG_ON else 'OFF'}</b> ({modulo_estado('DOG')}) · laboratorio silencioso en /var/data/v2 · sube con "
+        f"{RM_TXT} · entra en Escudo · hiberna con 1 fallo\n"
         f"🔇 Laboratorio silencioso: <b>{'ON' if lab_silencioso() else 'OFF'}</b> · a Telegram llega la 💵 Cosecha; el 🔍 se mide en "
         f"/var/data/v2 y se gradúa solo · 🌙 balance integral a las {CIERRE_HOUR_ET}:00 AM · /balance /silencio\n"
         f"🧾 Alertas: <b>texto normal</b> en orden 1-10 (nivel · estado · hora · partido · mercado · monto · ejecución · técnico · Llave 2 · insignias)\n"
