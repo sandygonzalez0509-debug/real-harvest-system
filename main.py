@@ -1,4 +1,11 @@
 """
+V4.3.2 ÉLITE (13 dic 2026) — Validación estricta de la Regla Maestra 360° (decisión de Sandy): un patrón sube a 💵
+solo con 3 de 3 victorias seguidas donde los 3 partidos tienen CLV real medido al cierre y su promedio es ≥ 0.0%.
+Un partido sin CLV se ignora por completo (no suma como victoria, no gradúa). Hibernación y protecciones intactas.
+V4.3.1 ÉLITE (13 dic 2026) — Regla Maestra 360° desde 0.0% (decisión de Sandy): un patrón sube a 💵 con 3 de 3
+ganados seguidos y CLV promedio ≥ 0.0% (0.0% exacto incluido). El promedio se calcula solo sobre los partidos de la
+racha que tienen CLV registrado: un cierre sin CLV suma la victoria y no corta la racha (pide al menos 1 con CLV).
+Escalera, Escudo, hibernación al primer fallo y demás protecciones intactas.
 V4.3 ÉLITE (13 dic 2026) — ⚖️ Regla Maestra 360° (decisión de Sandy), arquitectura V4.2 intacta:
 1) Una sola regla para todo el ecosistema (reemplaza el 5 de 7 y el Régimen Bayesiano como compuerta):
    cualquier patrón (vertical liga|mercado, su ESPEJO = lado contrario medido en sombra, Flujo Puro, Combinadas,
@@ -279,9 +286,11 @@ BIBNO_ON = os.getenv("BIBNO", "true").lower() == "true"
 BIBNO_MIN_N = int(os.getenv("BIBNO_MIN_N", "0"))                  # V4.3: sin espera (la Regla Maestra 360° decide)
 # V4.3 · ⚖️ Regla Maestra 360°
 RM360_ON = os.getenv("RM360", "true").lower() == "true"
-RM360_N = int(os.getenv("RM360_N", "3"))                          # aciertos seguidos con CLV positivo para subir
+RM360_N = int(os.getenv("RM360_N", "3"))                          # partidos ganados seguidos para subir
+RM360_CLV_MIN = float(os.getenv("RM360_CLV_MIN", "0.0"))          # V4.3.1: CLV promedio de la racha ≥ 0.0%
+# V4.3.2: validación estricta · solo cuentan los partidos con CLV real medido al cierre (los "sin CLV" se ignoran)
 ESPEJO_ON = os.getenv("ESPEJO", "true").lower() == "true"
-RM_TXT = f"{RM360_N} de {RM360_N} con CLV positivo"
+RM_TXT = f"{RM360_N} de {RM360_N} ganados con CLV medido y promedio ≥ {RM360_CLV_MIN * 100:.1f}%"
 BIBNO_PREFIJO = "la biblioteca dice NO"
 
 # --- LLAVES DESDE VARIABLES DE ENTORNO (Render -> Environment) ---
@@ -661,7 +670,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V4.3-ELITE",
+    "version": "V4.3.2-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -6680,29 +6689,53 @@ def _rm360_filas(patron: str) -> list:
     return []
 
 
+def _rm360_medidas(filas: list) -> list:
+    """V4.3.2 (validación estricta de Sandy): solo los partidos cerrados con CLV real medido al cierre.
+    Un partido sin CLV se ignora por completo: no suma como victoria ni corta la racha."""
+    return [f for f in _rm360_cerradas(filas) if f["clv"] is not None]
+
+
 def _rm360_racha(filas: list) -> int:
-    """Aciertos seguidos al final, cada uno con CLV positivo real."""
+    """Victorias seguidas al final, contando solo partidos con CLV medido."""
     n = 0
-    for f in reversed(_rm360_cerradas(filas)):
-        if f["resultado"] == "GANADA" and f["clv"] is not None and float(f["clv"]) > 0:
+    for f in reversed(_rm360_medidas(filas)):
+        if f["resultado"] == "GANADA":
             n += 1
         else:
             break
     return n
 
 
+def _rm360_clv_racha(filas: list):
+    """CLV promedio de los últimos RM360_N partidos con CLV medido. Devuelve (promedio o None, cuántos)."""
+    ult = _rm360_medidas(filas)[-RM360_N:]
+    clvs = [float(f["clv"]) for f in ult]
+    return (statistics.mean(clvs) if clvs else None), len(clvs)
+
+
+def _rm360_valida(filas: list) -> bool:
+    """3 de 3 ganados, los 3 con CLV real medido, y su CLV promedio ≥ RM360_CLV_MIN (0.0% exacto incluido)."""
+    if _rm360_racha(filas) < RM360_N:
+        return False
+    prom, n_clv = _rm360_clv_racha(filas)
+    return prom is not None and n_clv == RM360_N and prom >= RM360_CLV_MIN - 1e-12
+
+
 def _rm360_decidir(patron: str, titulo: str, filas: list):
-    """3 de 3 con CLV positivo → 💵 (entra en Escudo). En 💵, 1 fallo con dinero real → hiberna en silencio."""
+    """3 de 3 ganados con CLV promedio ≥ 0.0% → 💵 (entra en Escudo). En 💵, 1 fallo con dinero real → hiberna."""
     clave_estado, clave_subio = _rm360_claves(patron)
     cerradas = _rm360_cerradas(filas)
     if rm360_estado(patron) != "COSECHA":
-        if _rm360_racha(cerradas) >= RM360_N:
+        if _rm360_valida(cerradas):
             meta_set(clave_estado, "COSECHA")
             meta_set(clave_subio, len(cerradas))
             ult = cerradas[-RM360_N:]
+            prom, n_clv = _rm360_clv_racha(cerradas)
+            ult = _rm360_medidas(cerradas)[-RM360_N:]
             clv_txt = " · ".join(f"{float(f['clv']) * 100:+.2f}%" for f in ult)
             return (f"🌾 <b>{esc(titulo)}</b> sube a 💵 Cosecha con la Regla Maestra 360°: {RM360_N} de {RM360_N} "
-                    f"con CLV positivo ({clv_txt}) · entra en Escudo ${escalera_monto('escudo'):,.2f}")
+                    f"ganados · CLV promedio {prom * 100:+.2f}% ({clv_txt}) · entra en Escudo "
+                    f"${escalera_monto('escudo'):,.2f}")
         return None
     desde = int(meta_get(clave_subio, "0") or 0)
     if any(f["inv"] and f["resultado"] == "PERDIDA" for f in cerradas[desde:]):
@@ -6729,8 +6762,13 @@ def rm360_nivel_entrada(patron: str) -> str:
 
 
 def rm360_progreso_txt(patron: str) -> str:
-    racha = _rm360_racha(_rm360_filas(patron))
-    return f"racha {min(racha, RM360_N)}/{RM360_N} con CLV positivo"
+    filas = _rm360_filas(patron)
+    racha = _rm360_racha(filas)
+    txt = f"racha {min(racha, RM360_N)}/{RM360_N} ganados con CLV medido"
+    if racha >= RM360_N:
+        prom, _ = _rm360_clv_racha(filas)
+        txt += f" · CLV promedio {prom * 100:+.2f}% (pide ≥ {RM360_CLV_MIN * 100:.1f}%)"
+    return txt
 
 
 def titulo_patron(patron: str) -> str:
@@ -6866,9 +6904,9 @@ def lineas_progreso(maximo: int = 12) -> list:
             estado = rm360_estado(patron)
             if patron.startswith("VERT|"):
                 estado = madurez_clave(patron.split("|", 1)[1])
-            ult = cerr[-RM360_N:]
-            marcas = " ".join(("G" if f["resultado"] == "GANADA" else "D")
-                              + (f"({float(f['clv']) * 100:+.1f}%)" if f["clv"] is not None else "(sin CLV)") for f in ult)
+            ult = _rm360_medidas(cerr)[-RM360_N:]          # V4.3.2: solo partidos con CLV medido
+            marcas = " ".join(("G" if f["resultado"] == "GANADA" else "D") + f"({float(f['clv']) * 100:+.1f}%)"
+                              for f in ult)
             if estado == "COSECHA":
                 esc_txt = "Nivel 1" if rm360_nivel_entrada(patron) == "n1" else "Escudo"
                 txt = f"💵 <b>{esc(titulo_patron(patron))}</b> · en Cosecha · escalón {esc_txt} · últimas: {marcas or '—'}"
@@ -7248,7 +7286,7 @@ def manejar_comando(texto: str):
                       "/capae — cómo va la Capa E (¿Quién gana y quién pierde?)\n"
                       "/balance — balance integral del ecosistema (el mismo de las 4 AM)\n"
                       "/silencio on|off — Laboratorio silencioso (solo llega la 💵 Cosecha)\n"
-                      "/regla — progreso de cada patrón hacia 3 de 3 con CLV positivo (Regla Maestra 360°)\n"
+                      f"/regla — progreso de cada patrón hacia {RM_TXT} (Regla Maestra 360°)\n"
                       "/combinadas — récord de las combinadas · /escudo — estado del Escudo de Ganancias")
 
 
@@ -7590,7 +7628,7 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V4.3 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V4.3.2 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"🛡️ Escudo manda: bajo el pico, Escalera en escalón Escudo y toda 💵 con tope {ESCUDO_PISO_PCT:.1%} · 🌊 Flujo con filtros de la Cosecha y una entrada por partido · 📚 bloque NO de la biblioteca: {bibno_texto()}\n"
         f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES)) or 'ninguno (rotación estacional pura)'} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
         f"(360°: sube con {RM_TXT} en el lado directo o en el ESPEJO · entra en Escudo y pasa a Nivel 1 tras su primer "
