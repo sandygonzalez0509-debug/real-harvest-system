@@ -1,4 +1,12 @@
 """
+V4.3.4 ÉLITE (13 dic 2026) — 🔎 Lupita de Hard Rock (idea de Sandy), V4.3.3 intacta:
+1) texto_lupita_hrb(equipo, liga): NBA/NFL/NHL/MLB → la mascota (con las compuestas Trail Blazers, Blue Jackets,
+   Golden Knights, Maple Leafs, Red Wings, Red Sox, White Sox, Blue Jays) · NCAA → la universidad · Fútbol → el
+   nombre limpio del club (LUPITA_ALIAS editable: Guadalajara Chivas → Chivas).
+2) Cada 💵 Cosecha nueva sale en 2 burbujas: primero una línea propia en <code> para copiar de un toque
+   ("Pelicans SPREAD -4.5 (-115) · 9:00 PM", columnas SPREAD · TOTAL O/U · WINNER) y enseguida la tarjeta completa
+   1-10 de siempre. Aplica a la señal principal, ESPEJO, Flujo Puro, Competidor B y Combinadas (una línea por pieza).
+   El seguimiento (tg_msg_id, respuestas y Llave 2) sigue atado a la tarjeta. LUPITA_ON=false la apaga.
 V4.3.3 ÉLITE (13 dic 2026) — ideas de Sandy:
 1) 🔑 Llave 2 quirúrgica: la biblioteca (gpt-4o) dice NO solo ante datos duros objetivos (baja confirmada de último
    minuto que el mercado no refleja, línea desfasada o rota, cuota vieja). La Llave 2 web solo baja a 🔍 si lo que va en
@@ -686,7 +694,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V4.3.3-ELITE",
+    "version": "V4.3.4-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -2362,6 +2370,10 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             responder_a = original["tg_msg_id"] if (original is not None and "tg_msg_id" in original.keys()) else None
             # V3.9.8 (regla 1): el 🔍 se guarda y se mide en el disco sin llegar a Telegram
             silencio = lab_silencioso() and etiqueta != ETQ_COSECHA
+            # V4.3.4: en cada 💵 nueva, primero la burbuja de disparo rápido; luego la tarjeta 1-10 de siempre
+            if not silencio and etiqueta == ETQ_COSECHA and not es_actualizacion:
+                enviar_disparo_hrb(linea_disparo_hrb(sport, fam, ev["away_team"], ev["home_team"], o["name"],
+                                                     o.get("point"), O, commence))
             message_id = None if silencio else send_telegram_id(msg, reply_to=responder_a)
             if not message_id and id_nuevo and not silencio:
                 devolver_rh_id(rh_id)
@@ -5188,6 +5200,8 @@ def alertar_espejo(sport, ev, mkey, fam, otro, O2, roi2, rh_id_origen) -> bool:
         f"• El lado contrario de {esc(grupo_de(sport, fam))} cerró {RM_TXT} y está en 💵.",
         f"• ROI estimado del modelo en este lado {roi2:+.1%} · {texto_escalera(nivel, usd)}",
     ])
+    enviar_disparo_hrb(linea_disparo_hrb(sport, fam, ev["away_team"], ev["home_team"], otro["name"],
+                                         otro.get("point"), O2, com))
     mid = send_telegram_id(msg)
     if not mid:
         return False
@@ -5489,6 +5503,134 @@ def send_telegram_id(message: str, reply_to=None):
         except Exception:
             time.sleep(2)
     return None
+
+
+# ---------------- V4.3.4: 🔎 Lupita de Hard Rock (disparo rápido en 2 burbujas) ----------------
+# Burbuja 1: una sola línea en <code> para copiarla de un toque y pegarla en el buscador de Hard Rock Bet.
+# Burbuja 2: la tarjeta completa 1-10 de siempre (su message_id sigue siendo el de la señal: seguimiento intacto).
+
+LUPITA_ON = os.getenv("LUPITA_ON", "true").lower() == "true"
+
+# Mascotas compuestas de las ligas profesionales (se conservan completas)
+LUPITA_MASCOTAS_PRO_2 = {
+    "trail blazers", "blue jackets", "golden knights", "maple leafs", "red wings",
+    "red sox", "white sox", "blue jays",
+}
+# Mascotas universitarias de 2 o 3 palabras (se quitan completas para dejar solo la universidad)
+LUPITA_MASCOTAS_NCAA = {
+    "blue devils", "tar heels", "crimson tide", "fighting irish", "red raiders", "wolf pack", "rainbow warriors",
+    "blue hose", "great danes", "golden gophers", "horned frogs", "nittany lions", "sun devils", "yellow jackets",
+    "demon deacons", "scarlet knights", "black knights", "fighting illini", "ragin cajuns", "ragin' cajuns",
+    "thundering herd", "golden hurricane", "red storm", "mountain hawks", "big green", "big red", "blue demons",
+    "purple eagles", "river hawks", "golden eagles", "golden bears", "golden flashes", "golden griffins",
+    "golden lions", "golden panthers", "mean green", "red wolves", "blue raiders", "green wave", "orange",
+    "red hawks", "redhawks", "black bears", "blue hens", "fighting hawks", "fighting camels", "fighting bees",
+    "flying dutchmen", "mountaineers", "running rebels", "screaming eagles", "sea hawks", "seawolves",
+    "skyhawks", "tar heels", "war eagles", "wolf pack", "little rock trojans", "delta devils", "lady vols",
+    "lady bears", "lady tigers", "lady lions", "golden hurricanes", "golden rams", "black panthers",
+    "blue bears", "purple aces", "purple knights", "red flash", "red foxes", "great danes", "hilltoppers",
+    "ragin' cajuns", "golden grizzlies", "fightin' blue hens", "fighting sioux", "blue devils",
+    "highlanders", "ospreys", "big blue", "crimson", "jaspers", "bonnies", "musketeers",
+}
+# Sufijos y prefijos que sobran en los clubes de fútbol
+LUPITA_FUTBOL_SOBRA = {"fc", "cf", "sc", "afc", "ac", "cd", "ud", "sd", "rcd", "ca", "club", "de", "futbol", "fútbol"}
+# Nombres con los que Hard Rock los encuentra al instante (editable)
+LUPITA_ALIAS = {
+    "guadalajara chivas": "Chivas", "chivas guadalajara": "Chivas", "cd guadalajara": "Chivas",
+    "brighton and hove albion": "Brighton", "wolverhampton wanderers": "Wolves",
+    "tottenham hotspur": "Tottenham", "west ham united": "West Ham", "newcastle united": "Newcastle",
+    "nottingham forest": "Nottingham Forest", "club america": "America", "club américa": "America",
+    "inter milan": "Inter", "internazionale": "Inter", "paris saint germain": "PSG", "paris saint-germain": "PSG",
+    "athletic bilbao": "Athletic Bilbao", "atletico madrid": "Atletico Madrid", "atlético madrid": "Atletico Madrid",
+    "utah hockey club": "Utah", "utah mammoth": "Mammoth",
+}
+LUPITA_COLUMNA = {"spreads": "SPREAD", "totals": "TOTAL", "h2h": "WINNER"}
+
+
+def _lupita_grupo(liga: str) -> str:
+    """'pro', 'ncaa' o 'futbol' a partir de la clave del deporte (basketball_nba) o de la liga corta (NBA)."""
+    s = (liga or "").lower()
+    if s.startswith("soccer") or s in ("epl", "laliga", "la liga", "seriea", "serie a", "ucl", "ligamx", "liga mx",
+                                       "mls", "bundesliga", "ligue1", "ligue 1", "soccer", "futbol", "fútbol"):
+        return "futbol"
+    if "ncaa" in s:
+        return "ncaa"
+    return "pro"
+
+
+def texto_lupita_hrb(equipo: str, liga: str) -> str:
+    """El nombre exacto con el que el buscador de Hard Rock Bet encuentra el partido al instante.
+    NBA/NFL/NHL/MLB → la mascota · NCAA → la universidad · Fútbol → el nombre limpio del club."""
+    nombre = " ".join(str(equipo or "").split())
+    if not nombre:
+        return ""
+    clave = nombre.lower()
+    if clave in LUPITA_ALIAS:
+        return LUPITA_ALIAS[clave]
+    palabras = nombre.split(" ")
+    grupo = _lupita_grupo(liga)
+    if grupo == "pro":
+        if len(palabras) >= 2 and " ".join(palabras[-2:]).lower() in LUPITA_MASCOTAS_PRO_2:
+            return " ".join(palabras[-2:])
+        return palabras[-1]
+    if grupo == "ncaa":
+        if len(palabras) == 1:
+            return nombre
+        for n in (3, 2):   # primero las mascotas largas (Fightin' Blue Hens, Rainbow Warriors…)
+            if len(palabras) > n and " ".join(palabras[-n:]).lower() in LUPITA_MASCOTAS_NCAA:
+                return " ".join(palabras[:-n])
+        return " ".join(palabras[:-1])
+    # Fútbol: fuera los FC / CF / Club… y el nombre principal queda limpio
+    limpias = [p for p in palabras if p.lower().strip(".") not in LUPITA_FUTBOL_SOBRA]
+    return " ".join(limpias) if limpias else nombre
+
+
+def _lupita_hora(commence) -> str:
+    try:
+        d = commence.astimezone(ET_TZ)
+        return f"{int(d.strftime('%I'))}:{d:%M} {d:%p}"
+    except Exception:
+        return ""
+
+
+def linea_disparo_hrb(sport: str, fam: str, away: str, home: str, seleccion: str, linea, cuota_dec, commence) -> str:
+    """[lupita] [COLUMNA HRB] [Línea] ([Cuota]) · [Hora Miami] — texto plano (se escapa al enviarse).
+    SPREAD y WINNER buscan por el equipo elegido; TOTAL busca por el visitante y lleva O / U."""
+    columna = LUPITA_COLUMNA.get(fam, (fam or "").upper())
+    cuota = dec_a_am(cuota_dec)
+    if fam == "totals":
+        lado = "O" if str(seleccion).lower().startswith("over") else "U"
+        texto_linea = f"{lado} {float(linea):g}" if linea is not None else lado
+        equipo = away or home
+    elif fam == "spreads":
+        texto_linea = f"{float(linea):+g}" if linea is not None else ""
+        equipo = seleccion
+    else:
+        texto_linea = ""
+        equipo = seleccion
+    partes = [texto_lupita_hrb(equipo, sport), columna]
+    if texto_linea:
+        partes.append(texto_linea)
+    texto = " ".join(p for p in partes if p) + (f" ({cuota})" if cuota else "")
+    hora = _lupita_hora(commence)
+    return texto + (f" · {hora}" if hora else "")
+
+
+def enviar_disparo_hrb(lineas) -> bool:
+    """Burbuja 1: mensaje propio, solo la(s) línea(s) dentro de <code> para copiar con 1 toque.
+    Si no sale, la tarjeta completa sale igual (la Cosecha nunca se frena por la lupita)."""
+    if not LUPITA_ON:
+        return False
+    if isinstance(lineas, str):
+        lineas = [lineas]
+    cuerpo = "\n".join(f"<code>{esc(l)}</code>" for l in lineas if l)
+    if not cuerpo:
+        return False
+    try:
+        return bool(send_telegram_id(cuerpo))
+    except Exception as e:
+        print(f"[LUPITA] {type(e).__name__}: {e}")
+        return False
 
 
 def llave2_guardada(sig: str):
@@ -7083,6 +7225,8 @@ def registrar_flujo(sport, ev, mkey, fam, o, O, p_est, roi, dp, source, stake_f,
         f"• ROI estimado {roi:+.1%} · pasó los filtros de la Cosecha, la biblioteca y una entrada por partido",
         f"• {texto_escudo()}" + (f" · 🛡️ bajo el pico: tope {ESCUDO_PISO_PCT:.1%}" if bajo_el_pico() else ""),
     ])
+    enviar_disparo_hrb(linea_disparo_hrb(sport, fam, ev["away_team"], ev["home_team"], o["name"],
+                                         o.get("point"), O, com))
     mid = send_telegram_id(msg)
     if mid:
         v36_exec("UPDATE flujo SET stake_usd = ?, tg_msg_id = ?, estado = 'COSECHA' WHERE sig = ?", (usd, mid, sig))
@@ -7176,6 +7320,8 @@ def registrar_underdog(sport, ev, mkey, fam, o, O, p_est, roi, source, now_utc, 
         f"• {RM_TXT} · biblioteca quirúrgica sin datos duros en contra · una entrada por partido",
         f"• {texto_escudo()}" + (f" · 🛡️ bajo el pico: tope {ESCUDO_PISO_PCT:.1%}" if bajo_el_pico() else ""),
     ])
+    enviar_disparo_hrb(linea_disparo_hrb(sport, fam, ev["away_team"], ev["home_team"], o["name"],
+                                         o.get("point"), O, com))
     mid = send_telegram_id(msg)
     if mid:
         v36_exec("UPDATE flujo SET stake_usd = ?, tg_msg_id = ?, estado = 'COSECHA' WHERE sig = ?", (usd, mid, sig))
@@ -7264,7 +7410,8 @@ def armar_combinadas(now_utc: datetime | None = None) -> int:
         primer = min(r["commence_utc"] for r in grupo)
         detalle = [{"sig": r["sig_id"], "rh_id": r["rh_id"], "juego": r["juego"], "deporte": r["deporte"],
                     "fam": r["market_fam"], "sel": _sel_txt(r["seleccion"], r["linea"], r["market_fam"]),
-                    "cuota": float(r["cuota_entrada"])} for r in grupo]
+                    "cuota": float(r["cuota_entrada"]), "sel_raw": r["seleccion"], "linea": r["linea"],
+                    "commence": r["commence_utc"]} for r in grupo]
         modulo = "COMB_CRUZADA" if tipo == "CRUZADA" else "COMB_INTERNA"
         try:
             v36_exec("""INSERT OR IGNORE INTO combinadas (id, clave, created_utc, dia, tipo, piezas, detalle, cuota, p_ref, roi,
@@ -7305,6 +7452,15 @@ def alertar_combinada(cid, tipo, detalle, cuota, p, roi, primer):
           + (" · <b>estimada: confirma el precio de la combinada del mismo juego en la app</b>" if tipo == "INTERNA" else ""),
           f"💵 <b>Invertir: ${usd:,.2f} · {pct:.2%}</b>", "",
           f"• Probabilidad combinada {p:.1%} · ROI estimado {roi:+.1%} · {texto_escudo()}"]
+    disparos = []
+    for d in detalle:
+        try:
+            a, h = (d["juego"].split(" @ ", 1) + [""])[:2]
+            disparos.append(linea_disparo_hrb(d["deporte"], d["fam"], a, h, d.get("sel_raw") or d["sel"], d.get("linea"), d["cuota"],
+                                              parse_iso(d["commence"]) if d.get("commence") else com))
+        except Exception:
+            pass
+    enviar_disparo_hrb(disparos)
     mid = send_telegram_id("\n".join(L))
     if mid:
         v36_exec("UPDATE combinadas SET stake_usd = ?, tg_msg_id = ?, estado = 'COSECHA' WHERE id = ?", (usd, mid, cid))
@@ -7764,7 +7920,7 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V4.3.3 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V4.3.4 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"🛡️ Escudo manda: bajo el pico, Escalera en escalón Escudo y toda 💵 con tope {ESCUDO_PISO_PCT:.1%} · 🌊 Flujo con filtros de la Cosecha y una entrada por partido · 📚 bloque NO de la biblioteca: {bibno_texto()}\n"
         f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES)) or 'ninguno (rotación estacional pura)'} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
         f"(360°: sube con {RM_TXT} en el lado directo o en el ESPEJO · entra en Escudo y pasa a Nivel 1 tras su primer "
