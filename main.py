@@ -1,4 +1,10 @@
 """
+V4.3.6 (15 dic 2026) — 🌱 Primavera 3 de 3 (decisión de Sandy). Todo lo demás, V4.3.5 intacta:
+1) Solo manda la Regla Maestra 360°: una vertical o patrón que cierre 3 de 3 ganados con CLV medido y promedio
+   ≥ 0.0%, pasando toda la alineación del ecosistema, entra directo a 💵 Cosecha y a Telegram. 1 fallo → hiberna.
+2) Fuera la espera de muestras grandes: sin "graduación clásica 30+" (mapa vivo apagado por defecto) ni avisos de 30.
+3) La Capa E sale de todo filtro: nunca baja una 💵, no se vuelve filtro con 50 y sale del balance, el reporte,
+   el estado y las tarjetas. Sigue guardándose en silencio en el disco (/capae para consultarla).
 V4.3.5 (14 dic 2026) — TURBO 24/7 (TURBO_24_7=true) y freno de estirado apagado (ESTIRADO_ON=false). Todo lo demás, V4.3.4 intacta.
 V4.3.4 ÉLITE (13 dic 2026) — 🔎 Lupita de Hard Rock (idea de Sandy), V4.3.3 intacta:
 1) texto_lupita_hrb(equipo, liga): NBA/NFL/NHL/MLB → la mascota (con las compuestas Trail Blazers, Blue Jackets,
@@ -206,7 +212,7 @@ MADUREZ = {
 MADUREZ_DEFAULT = "LABORATORIO"   # cualquier vertical que no esté en el mapa
 
 # V3.9.8 · el ecosistema aprende solo (variables opcionales en Render)
-MAPA_VIVO_ON = os.getenv("MAPA_VIVO", "true").lower() == "true"
+MAPA_VIVO_ON = os.getenv("MAPA_VIVO", "false").lower() == "true"   # V4.3.6: sin graduación clásica 30+; manda el 3 de 3
 MV_PROMO_N = int(os.getenv("MV_PROMO_N", "30"))                      # señales cerradas en vivo para subir a 💵
 MV_PROMO_GANA_CIERRE = float(os.getenv("MV_PROMO_GANA_CIERRE", "0.55"))
 MV_PROMO_MIN_CLV_N = int(os.getenv("MV_PROMO_MIN_CLV_N", "15"))      # mínimo de señales con cierre medido
@@ -214,7 +220,7 @@ MV_BAJA_N = int(os.getenv("MV_BAJA_N", "20"))                        # últimas 
 PISOS_AUTO_ON = os.getenv("PISOS_AUTO", "true").lower() == "true"
 PISO_DURO = float(os.getenv("PISO_DURO", "0.02"))                    # nunca por debajo de 2.0%
 CAPA_E_ON = os.getenv("CAPA_E", "true").lower() == "true"
-CAPA_E_N = int(os.getenv("CAPA_E_N", "50"))                          # cerradas para volverse filtro oficial
+CAPA_E_N = int(os.getenv("CAPA_E_N", "50"))                          # V4.3.6: sin uso (la Capa E ya no es filtro)
 CAPA_E_MARGEN = float(os.getenv("CAPA_E_MARGEN", "0.03"))            # como filtro: baja una 💵 si su lectura queda 3 pts bajo el mercado
 # V3.9.8 (regla 1 de Sandy): el 🔍 Laboratorio se guarda, liquida y mide en silencio en /var/data/v2; a Telegram
 # solo llega la 💵 Cosecha. /silencio off lo vuelve a mostrar (o LAB_SILENCIOSO=false en Render).
@@ -695,7 +701,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V4.3.4-ELITE",
+    "version": "V4.3.6-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -4293,9 +4299,6 @@ def construir_voz() -> str:
     if comb:
         L += ["", "🎯 <b>Combinadas</b>"] + [f"• {x}" for x in comb]
     L += ["", f"{texto_escudo()}"]
-    if CAPA_E_ON:
-        n_e = _medir_capa_e()[0]
-        L += ["", f"🧭 Capa E: {'filtro oficial' if capa_e_activa() else f'midiendo {n_e}/{CAPA_E_N} cerradas'} · detalle en /capae"]
     if props:
         cab = ("📐 <b>Pisos en camino</b> (se aplican solos en el cierre de las 4 AM, un paso por noche, piso duro "
                f"{PISO_DURO:.1%})" if PISOS_AUTO_ON else "📐 <b>Propuestas de piso</b> (responde /aprobar para aplicarlas)")
@@ -5245,8 +5248,6 @@ def lineas_lado_contrario() -> list:
         clvs = [float(r["clv_pct"]) for r in contra if r["clv_pct"] is not None]
         clv = f" · CLV {statistics.mean(clvs) * 100:+.2f}% ({len(clvs)})" if clvs else ""
         txt = f"Lado contrario en sombra: {g}-{p} · {roi:+.1%} por señal{clv} · abiertas {abiertas}"
-        if len(contra) >= 30 and roi >= 0.03 and clvs and statistics.mean(clvs) > 0:
-            txt += " — el valor está del otro lado: ya merece evaluarse como 💵."
         L.append(txt)
     elif abiertas:
         L.append(f"Lado contrario en sombra: {abiertas} abiertas, todavía sin resultado.")
@@ -5919,8 +5920,7 @@ def procesar_job_b(job: dict):
                       str(ce.get("lectura") or "")[:600], datetime.now(timezone.utc).isoformat(timespec="seconds")))
         except Exception as e:
             print(f"[CAPA E] registro: {type(e).__name__}: {e}")
-    bajada_e = (not bajada and job["validada"] and capa_e_activa() and prob_e is not None and p_mer is not None
-                and prob_e < float(p_mer) - CAPA_E_MARGEN)
+    bajada_e = False                    # V4.3.6: la Capa E ya no baja ninguna 💵 (solo se mide en silencio)
     if bajada_e:
         aplicar_llave2_en_contra(job, "Capa E no respalda la señal")
     doble = job["validada"] and not bajada and ver == "CONFIRMA" and job.get("ritmo") != "contradice"
@@ -5954,12 +5954,6 @@ def procesar_job_b(job: dict):
     sub = submercado_limpio(datos.get("submercado"), job)
     if sub:
         lineas.append(f"• Submercado a vigilar: {esc(sub)}")
-    if CAPA_E_ON and prob_e is not None:
-        frente = f" vs mercado {float(p_mer):.0%}" if p_mer is not None else ""
-        estado_e = " · filtro oficial" if capa_e_activa() else " · midiendo"
-        lineas.append(f"🧭 <b>Capa E · ¿Quién gana?</b> {esc(str(ce.get('ganador') or '—'))} · lectura {prob_e:.0%}{frente}{estado_e}")
-        if ce.get("lectura"):
-            lineas.append(f"• {esc(str(ce['lectura'])[:300])}")
     usados = []
     for n in datos.get("principios_usados") or []:
         try:
@@ -6477,7 +6471,8 @@ def _filas_capa_e():
 
 
 def capa_e_activa() -> bool:
-    return CAPA_E_ON and meta_get("capa_e_activa") == "on"
+    """V4.3.6 (decisión de Sandy): la Capa E nunca es filtro; solo se mide en silencio."""
+    return False
 
 
 def _medir_capa_e():
@@ -6494,7 +6489,7 @@ def lineas_capa_e() -> list:
     if not CAPA_E_ON:
         return ["Capa E apagada (variable CAPA_E en Render)."]
     n, resp, nores, be, bm = _medir_capa_e()
-    estado = "✅ activa como filtro oficial" if capa_e_activa() else f"midiendo: {n}/{CAPA_E_N} cerradas"
+    estado = f"solo medición en silencio, fuera de todo filtro: {n} cerradas"
     L = [f"Estado: {estado}"]
     if resp:
         L.append(f"Cuando respalda la señal: {_txt_stats(resp)}")
@@ -6508,21 +6503,14 @@ def lineas_capa_e() -> list:
 
 
 def revisar_capa_e() -> list:
-    """V3.9.8: con 50+ cerradas, si cuando la Capa E respalda hay ROI y CLV positivos (y rinde más que cuando no
-    respalda), pasa a filtro oficial y lo anuncia en La Voz."""
-    if not CAPA_E_ON or capa_e_activa():
-        return []
-    n, resp, nores, be, bm = _medir_capa_e()
-    if n < CAPA_E_N or not resp or resp[0] < 20:
-        return []
-    ok = resp[3] > 0 and resp[4] is not None and resp[4] > 0 and (nores is None or nores[0] < 10 or resp[3] > nores[3])
-    if not ok:
-        return []
-    meta_set("capa_e_activa", "on")
-    return [f"🧭 <b>Capa E activada como filtro oficial</b> con {n} cerradas · cuando respalda: {_txt_stats(resp)}"
-            + (f" · cuando no: {_txt_stats(nores)}" if nores else "")
-            + (f" · Brier Capa E {be:.3f} vs mercado {bm:.3f}" if be is not None else "")
-            + f". Desde hoy una 💵 que la Capa E no respalde por {CAPA_E_MARGEN * 100:.0f}+ pts pasa a 🔍."]
+    """V4.3.6 (decisión de Sandy): la Capa E no se vuelve filtro con 50 cerradas ni con ningún número.
+    Si una versión anterior la dejó activada en el disco, se apaga en silencio."""
+    try:
+        if meta_get("capa_e_activa") == "on":
+            meta_set("capa_e_activa", "off")
+    except Exception:
+        pass
+    return []
 
 
 def lab_silencioso() -> bool:
@@ -6624,8 +6612,7 @@ def balance_4am() -> str:
     L.append(f"• Bankroll: <b>${bankroll_actual():,.2f}</b> (inicio ${BANKROLL_USD:,.2f})")
     # (b) verticales en el disco acercándose a graduarse
     L.append(f"• {texto_escudo()}")
-    L += ["", f"⚖️ <b>Camino a la Cosecha</b> (Regla Maestra 360°: {RM_TXT} · "
-              f"graduación clásica {MV_PROMO_N}+ con {MV_PROMO_GANA_CIERRE:.0%}+ al cierre)"]
+    L += ["", f"⚖️ <b>Camino a la Cosecha</b> (Regla Maestra 360°: {RM_TXT})"]
     L += [f"• {x}" for x in lineas_progreso()]
     comb = lineas_combinadas()
     if comb:
@@ -6634,15 +6621,13 @@ def balance_4am() -> str:
     cambios = lineas_aprendizaje()
     L += ["", "🗺️ <b>Promociones y pisos de esta noche</b>"] + ([f"• {x}" for x in cambios] if cambios else
                                                               ["• Sin movimientos esta noche."])
-    if CAPA_E_ON:
-        L += ["", "🧭 <b>Capa E · ¿Quién gana y quién pierde?</b>"] + [f"• {x}" for x in lineas_capa_e()]
     return "\n".join(L)
 
 
 def aprendizaje_noche() -> list:
     """Se ejecuta en el cierre de las 4 AM; lo que cambió queda en el disco para La Voz de las 9 AM."""
     cambios = []
-    for f in (aplicar_pisos_auto, revisar_mapa_vivo, regla_maestra, revisar_capa_e):
+    for f in (aplicar_pisos_auto, revisar_mapa_vivo, regla_maestra):      # V4.3.6: la Capa E ya no se activa como filtro
         try:
             cambios += f()
         except Exception as e:
@@ -6669,8 +6654,8 @@ def lineas_aprendizaje(solo_cambios: bool = False) -> list:
     if not cambios and solo_cambios:
         return []
     if not cambios:
-        return [f"Anoche ({d.get('fecha', '—')}) el mapa y los pisos se mantuvieron: ninguna vertical cumplió todavía "
-                f"las condiciones para moverse."] if d else []
+        return [f"Anoche ({d.get('fecha', '—')}) ninguna vertical completó su {RM360_N} de {RM360_N}; "
+                f"los pisos se mantuvieron."] if d else []
     return cambios
 
 
@@ -7075,13 +7060,11 @@ def _progreso_linea(nombre, fs, estado, origen) -> str:
             partes.append("camino a 💵: " + ("✅ lista" if not falta else "le falta " + ", ".join(falta)))
         else:
             partes.append(f"en 💵 · baja con {RM_FALLOS} fallo{'s seguidos' if RM_FALLOS != 1 else ''}")
-    if st and origen not in ("pilar",):
-        partes.append(f"camino 30: {min(st[0], MV_PROMO_N)}/{MV_PROMO_N}")
     return " · ".join(partes)
 
 
 def lineas_progreso(maximo: int = 12) -> list:
-    """Progreso de cada vertical y módulo hacia 5 de 7 (Regla Maestra) y hacia 30 (graduación clásica).
+    """Progreso de cada vertical y módulo hacia su 3 de 3 (Regla Maestra 360°).
     V4.3: con la Regla 360° muestra cada patrón (directo, ESPEJO y módulos) con su racha y su escalón."""
     if RM360_ON:
         L = []
@@ -7931,7 +7914,7 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V4.3.4 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V4.3.6 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"🛡️ Escudo manda: bajo el pico, Escalera en escalón Escudo y toda 💵 con tope {ESCUDO_PISO_PCT:.1%} · 🌊 Flujo con filtros de la Cosecha y una entrada por partido · 📚 bloque NO de la biblioteca: {bibno_texto()}\n"
         f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES)) or 'ninguno (rotación estacional pura)'} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
         f"(360°: sube con {RM_TXT} en el lado directo o en el ESPEJO · entra en Escudo y pasa a Nivel 1 tras su primer "
@@ -7955,8 +7938,7 @@ def scanner_loop():
         f"Biblioteca: {PINECONE_NAMESPACE} · lectura enfocada por deporte {RAG_MIN}-{RAG_MAX} · regla spreads +{SPREAD_GRANDE:g} sin Pinnacle → 🔍\n"
         f"🎯 Cierre: citas {CITA_MIN_1} y {CITA_MIN_2} min antes · CLV real vs Pinnacle/consenso sin margen\n"
         f"📏 Pisos dinámicos: <b>{'ON' if PISOS_AUTO_ON else 'OFF'}</b> · un paso por noche en el cierre · piso duro {PISO_DURO:.1%}\n"
-        f"🧭 Capa E (¿Quién gana y quién pierde?): <b>{('FILTRO OFICIAL' if capa_e_activa() else 'MIDIENDO') if CAPA_E_ON else 'OFF'}</b>"
-        f" · dentro de la Llave 2 · se vuelve filtro con {CAPA_E_N}+ cerradas a favor · /capae\n"
+        f"🧭 Capa E: fuera de todo filtro · solo se mide en silencio · /capae\n"
         f"🔑 Llave 2: tope diario vigente <b>{CAPA_B_MAX_DIA}</b> consultas · 🔪 quirúrgica: solo frena con datos duros "
         f"(baja confirmada que el mercado no refleja, línea desfasada o rota, cuota vieja) · Capa A y factores generales = "
         f"contexto en la Capa D\n"
