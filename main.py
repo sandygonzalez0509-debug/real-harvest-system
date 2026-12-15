@@ -1,4 +1,5 @@
 """
+V4.3.5 (14 dic 2026) — TURBO 24/7 (TURBO_24_7=true) y freno de estirado apagado (ESTIRADO_ON=false). Todo lo demás, V4.3.4 intacta.
 V4.3.4 ÉLITE (13 dic 2026) — 🔎 Lupita de Hard Rock (idea de Sandy), V4.3.3 intacta:
 1) texto_lupita_hrb(equipo, liga): NBA/NFL/NHL/MLB → la mascota (con las compuestas Trail Blazers, Blue Jackets,
    Golden Knights, Maple Leafs, Red Wings, Red Sox, White Sox, Blue Jays) · NCAA → la universidad · Fútbol → el
@@ -829,9 +830,14 @@ def is_fresh(ts_str: str, now_utc: datetime, max_age_override: int | None = None
     return (-30 <= age <= limit_age), max(0, age), dt
 
 
+TURBO_24_7 = os.getenv("TURBO_24_7", "true").lower() == "true"     # V4.3.5: TURBO continuo las 24 horas
+
+
 def get_schedule_profile(now_utc: datetime) -> tuple[str, int]:
     if not TURBO_MODE:
         return "NORMAL", CHECK_INTERVAL
+    if TURBO_24_7:
+        return "TURBO", PEAK_INTERVAL                 # V4.3.5: sin modo AHORRO ni horario: TURBO 24/7
     local_dt = now_utc.astimezone(ET_TZ)
     hour_f = local_dt.hour + (local_dt.minute / 60.0)
     is_weekend = local_dt.weekday() >= 5
@@ -7791,9 +7797,12 @@ def foto_creditos():
     meta_set("creditos_fotos", json.dumps(fotos))
 
 
+ESTIRADO_ON = os.getenv("ESTIRADO_ON", "false").lower() == "true"   # V4.3.5: freno de estirado apagado
+
+
 def ritmo_creditos():
-    """(factor, gasto_24h, presupuesto_dia). factor = 1 si el gasto real de 24 h cabe en el presupuesto;
-    si se adelanta, estira los intervalos en la misma proporción (tope RITMO_MAX)."""
+    """(factor, gasto_24h, presupuesto_dia). V4.3.5: con ESTIRADO_ON=false el factor es siempre 1
+    (sin estirar intervalos); el gasto y el presupuesto se siguen midiendo para el reporte."""
     if time.monotonic() - RITMO_CACHE["ts"] < 120:
         return RITMO_CACHE["v"]
     left = STATE.get("credits_left")
@@ -7814,6 +7823,8 @@ def ritmo_creditos():
             factor = min(RITMO_MAX, max(1.0, gasto / presupuesto))
         if disponible <= 0:
             factor = RITMO_MAX
+    if not ESTIRADO_ON:
+        factor = 1.0                                      # V4.3.5: TURBO sin freno de ahorro de créditos
     RITMO_CACHE.update(ts=time.monotonic(), v=(factor, gasto, presupuesto))
     return RITMO_CACHE["v"]
 
