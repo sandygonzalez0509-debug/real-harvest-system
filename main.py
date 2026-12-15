@@ -8235,7 +8235,7 @@ def scanner_loop():
     iniciar_capa_b()
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
-    send_telegram(
+    enviar_largo(   # V4.3.8: el saludo de arranque se divide solo en bloques de hasta 3,800 caracteres
         f"🚀 <b>Real Harvest Radar V4.3.8 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"🌱 Capa de Vida y Régimen de Patrones: <b>{texto_vida_arranque()}</b>\n"
         f"🛡️ Escudo manda: bajo el pico, Escalera en escalón Escudo y toda 💵 con tope {ESCUDO_PISO_PCT:.1%} · 🌊 Flujo con filtros de la Cosecha y una entrada por partido · 📚 bloque NO de la biblioteca: {bibno_texto()}\n"
