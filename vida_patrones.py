@@ -1,5 +1,4 @@
-# vida_patrones.py · Real Harvest · Capa de Vida y Régimen de Patrones · V1.2 (15 dic 2026)
-# V1.2: 🔁 memoria de la última racha en Telegram al re-graduarse un patrón (idea de Sandy).
+# vida_patrones.py · Real Harvest · Capa de Vida y Régimen de Patrones · V1.1 (15 dic 2026)
 # Módulo 100% aditivo: solo mide y anota. No cambia montos, filtros, Escudo, Regla Maestra 360°
 # ni la hibernación al primer fallo. main.py V4.3.8 lo llama en 6 puntos.
 # Guarda en DATA_DIR (/var/data/v2): vida_patrones.csv, giros.csv y vida_estado.json
@@ -28,14 +27,12 @@ CAMPOS_VIDA = [
     "cuota_cierre", "clv_cierre", "clv_lado_opuesto", "lectura_capa_e",
     "marcador_final", "resultado", "ganancia",
     "clv_patron", "m5", "n5", "estado",
-    "ultima_racha_entradas", "ultima_racha_dias", "ultima_racha_roi",
 ]
 CAMPOS_GIROS = [
     "fecha", "codigo_patron", "liga", "mercado", "angulo", "motivo",
     "n_entrada_del_giro", "dias_de_vida", "clv_patron_final", "m5",
     "ventaja_entrada_promedio", "clv_cierre_promedio",
     "clv_angulo_opuesto_promedio", "roi_efectivo",
-    "ultima_racha_entradas", "ultima_racha_dias", "ultima_racha_roi",
 ]
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 
@@ -70,7 +67,7 @@ def _cargar():
                 return json.load(f)
         except Exception:
             pass
-    return {"vivos": {}, "pendientes": {}, "vidas": [], "ciclos": {}}
+    return {"vivos": {}, "pendientes": {}, "vidas": []}
 
 
 def _guardar(e):
@@ -83,11 +80,6 @@ def _guardar(e):
 
 def _anexar(ruta, campos, fila):
     os.makedirs(RUTAS["dir"], exist_ok=True)
-    if os.path.exists(ruta):
-        with open(ruta, encoding="utf-8") as f:
-            cab = f.readline().strip()
-        if cab and cab != ",".join(campos):
-            os.replace(ruta, ruta.replace(".csv", f"_anterior_{_ahora():%Y%m%d%H%M}.csv"))
     nuevo = not os.path.exists(ruta)
     with open(ruta, "a", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=campos)
@@ -117,23 +109,6 @@ def _estado(m5, n5, resultado):
     return "VIGENTE"
 
 
-def _racha_campos(p):
-    r = p.get("ultima_racha") if p else None
-    if not r:
-        return {"ultima_racha_entradas": "PRIMERA", "ultima_racha_dias": "", "ultima_racha_roi": ""}
-    return {"ultima_racha_entradas": r["entradas"], "ultima_racha_dias": r["dias"],
-            "ultima_racha_roi": _pct(r.get("roi"))}
-
-
-def _racha_txt(p):
-    r = p.get("ultima_racha") if p else None
-    if not r:
-        return "🔁 Primera racha en Telegram"
-    roi = f" · ROI {_pct(r.get('roi'))}" if r.get("roi") is not None else ""
-    return (f"🔁 Última racha en Telegram: {r['entradas']} {'entrada' if r['entradas'] == 1 else 'entradas'} · "
-            f"{r['dias']} {'día' if r['dias'] == 1 else 'días'}{roi}")
-
-
 # ---------- consultas ----------
 def vivo(codigo):
     return codigo in _cargar()["vivos"]
@@ -156,9 +131,7 @@ def registrar_graduacion(codigo, liga, mercado, angulo, clvs_graduacion, nota=""
         e = _cargar()
         if codigo in e["vivos"]:
             return False
-        previa = (e.get("ciclos") or {}).get(codigo)
         e["vivos"][codigo] = {
-            "ultima_racha": previa,
             "liga": liga, "mercado": mercado, "angulo": angulo,
             "fecha_graduacion": _ahora().isoformat(), "nota": nota,
             "entradas": 0, "clvs": [float(c) for c in clvs_graduacion if c is not None],
@@ -178,7 +151,7 @@ def linea_tarjeta(codigo):
         return ""
     medidas = len([c for c in p["clvs"] if c is not None])
     return (f"📈 CLV del patrón: {_pct(_prom(p['clvs']))} ({medidas} medidas) · "
-            f"Entrada #{p['entradas'] + 1} · Día {_dias(p) + 1} · {p['estado']}\n{_racha_txt(p)}")
+            f"Entrada #{p['entradas'] + 1} · Día {_dias(p) + 1} · {p['estado']}")
 
 
 def registrar_entrada(id_senal, codigo, tabla, cuota_txt, ventaja_entrada, monto, liga=""):
@@ -194,7 +167,7 @@ def registrar_entrada(id_senal, codigo, tabla, cuota_txt, ventaja_entrada, monto
             "fecha_entrada": _ahora().isoformat(), "cuota_entrada": str(cuota_txt),
             "ventaja_entrada": None if ventaja_entrada is None else float(ventaja_entrada),
             "monto": float(monto or 0.0), "liga": liga or p["liga"],
-            "mercado": p["mercado"], "angulo": p["angulo"], "ultima_racha": p.get("ultima_racha"),
+            "mercado": p["mercado"], "angulo": p["angulo"],
         }
         _guardar(e)
         return True
@@ -213,7 +186,6 @@ def cerrar_entrada(id_senal, resultado, ganancia, clv=None, cuota_cierre="", mar
         p = e["vivos"].get(pend["codigo"])
         if p is None:
             p = {"liga": pend.get("liga", ""), "mercado": pend.get("mercado", ""), "angulo": pend.get("angulo", ""),
-                 "ultima_racha": pend.get("ultima_racha"),
                  "fecha_graduacion": pend["fecha_entrada"], "clvs": [], "estado": "HIBERNADO"}
             vivo_ = False
         else:
@@ -252,7 +224,6 @@ def cerrar_entrada(id_senal, resultado, ganancia, clv=None, cuota_cierre="", mar
             "resultado": resultado, "ganancia": f"{float(ganancia or 0.0):.2f}",
             "clv_patron": _pct(_prom(p["clvs"])), "m5": _pct(m5), "n5": n5,
             "estado": p["estado"],
-            **_racha_campos(p),
         })
         if vivo_ and p["estado"] == "AJUSTE" and estado_prev != "AJUSTE":
             _giro(e, pend["codigo"], p, "AJUSTE", m5)
@@ -286,12 +257,7 @@ def _giro(e, codigo, p, motivo, m5):
         "clv_cierre_promedio": _pct(_prom(p["clvs_entradas"])),
         "clv_angulo_opuesto_promedio": _pct(_prom(p["clvs_opuesto"])),
         "roi_efectivo": _pct(roi),
-        **_racha_campos(p),
     })
-    if motivo == "FALLO":
-        # el ciclo completo en Telegram queda como "última racha" para su próxima graduación
-        e.setdefault("ciclos", {})[codigo] = {"entradas": p["entradas"], "dias": _dias(p) + 1, "roi": roi,
-                                              "cerro": _ahora().strftime("%Y-%m-%d")}
     if not p.get("vida_cerrada"):
         p["vida_cerrada"] = True
         e["vidas"].append({"codigo": codigo, "entradas": p["entradas"], "dias": _dias(p) + 1,
@@ -308,7 +274,7 @@ def lineas_balance(titulo=lambda c: c):
             roi = p["ganancia_total"] / p["monto_total"] if p["monto_total"] else None
             L.append(f"{titulo(cod)} · Entrada #{p['entradas']} · Día {_dias(p) + 1} · "
                      f"CLV {_pct(_prom(p['clvs']))} · M5 {_pct(m5) or '—'} · "
-                     f"ROI efectivo {_pct(roi) or '—'} · {p['estado']} · {_racha_txt(p)}")
+                     f"ROI efectivo {_pct(roi) or '—'} · {p['estado']}")
     else:
         L.append("Sin patrones vivos en 💵 Cosecha ahora mismo.")
     hoy = _ahora().date()
