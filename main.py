@@ -1,4 +1,12 @@
 """
+V4.3.7 (15 dic 2026) — 🧭 Capa E 360° (decisión de Sandy). Todo lo demás, V4.3.6 intacta:
+1) La Capa E entra a la Regla Maestra 360° como dos patrones: lado directo (la Capa E respalda la señal) y ángulo
+   opuesto (la Capa E no la respalda). Cada uno sube a 💵 con 3 de 3 ganados con CLV medido y promedio ≥ 0.0%,
+   entra en Escudo, pasa a Nivel 1 tras su primer acierto en vivo e hiberna con 1 fallo en Cosecha.
+2) Cuando la lectura de la Capa E llega (dentro de la Llave 2) y su patrón está en 💵, una señal del Laboratorio cuyo
+   único freno era la vertical en 🔍 sube a Cosecha con dinero real y sale a Telegram (burbuja Lupita + tarjeta).
+   Exige toda la alineación: filtros de la Cosecha, biblioteca sin NO, Llave 2 sin dato duro en contra, una entrada
+   por partido, partido sin empezar, lectura fresca (CAPAE_MAX_DEMORA_SEG) y topes de Escudo y exposición.
 V4.3.6 (15 dic 2026) — 🌱 Primavera 3 de 3 (decisión de Sandy). Todo lo demás, V4.3.5 intacta:
 1) Solo manda la Regla Maestra 360°: una vertical o patrón que cierre 3 de 3 ganados con CLV medido y promedio
    ≥ 0.0%, pasando toda la alineación del ecosistema, entra directo a 💵 Cosecha y a Telegram. 1 fallo → hiberna.
@@ -221,6 +229,7 @@ PISOS_AUTO_ON = os.getenv("PISOS_AUTO", "true").lower() == "true"
 PISO_DURO = float(os.getenv("PISO_DURO", "0.02"))                    # nunca por debajo de 2.0%
 CAPA_E_ON = os.getenv("CAPA_E", "true").lower() == "true"
 CAPA_E_N = int(os.getenv("CAPA_E_N", "50"))                          # V4.3.6: sin uso (la Capa E ya no es filtro)
+CAPAE_MAX_DEMORA_SEG = int(os.getenv("CAPAE_MAX_DEMORA_SEG", "900"))   # V4.3.7: la lectura de la Capa E debe llegar en 15 min
 CAPA_E_MARGEN = float(os.getenv("CAPA_E_MARGEN", "0.03"))            # como filtro: baja una 💵 si su lectura queda 3 pts bajo el mercado
 # V3.9.8 (regla 1 de Sandy): el 🔍 Laboratorio se guarda, liquida y mide en silencio en /var/data/v2; a Telegram
 # solo llega la 💵 Cosecha. /silencio off lo vuelve a mostrar (o LAB_SILENCIOSO=false en Render).
@@ -701,7 +710,7 @@ CSV_COLUMNS = [
 
 STATE = {
     "status": "running",
-    "version": "V4.3.6-ELITE",
+    "version": "V4.3.7-ELITE",
     "data_dir": DATA_DIR,
     "schedule_mode": "INIT",
     "last_scan_utc": None,
@@ -2163,6 +2172,15 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 else:
                     motivo_etq = f"{motivo_etq} · la biblioteca también dice NO"
             regla = "spread20" if motivo_etq == MOTIVO_SPREAD20 else ("bibno" if regla_bibno else None)
+            # V4.3.7 · 🧭 Capa E 360°: elegible si pasa toda la alineación de la Cosecha y solo la frena la vertical en 🔍
+            capae_elegible = False
+            if (RM360_ON and CAPA_E_ON and not es_actualizacion and etiqueta != ETQ_COSECHA and not fuerza_lab
+                    and not biblioteca_no and not is_period):
+                try:
+                    capae_elegible = decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport, roi_cal,
+                                                      o.get("point"), edad=age_t, gate_vertical=False)[0] == ETQ_COSECHA
+                except Exception as e:
+                    print(f"[CAPA E 360] elegible: {type(e).__name__}: {e}")
             used_tier = (ev_rec_existing or {}).get("tier_pct_sum", 0.0) if ev_rec_existing else 0.0
             tier_monto = tier_code
             alt_tope = False
@@ -2468,7 +2486,10 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                                     "roi": f"{roi:+.1%}", "capa_a": texto_capa_a(capa_a) or "sin datos",
                                     "evento": {"id": ev["id"], "sport_key": sport, "home_team": ev["home_team"],
                                                "away_team": ev["away_team"], "commence_time": ev["commence_time"]},
-                                    "capa_a_tags": dict(capa_a), "velocidad": velocidad})
+                                    "capa_a_tags": dict(capa_a), "velocidad": velocidad,
+                                    # V4.3.7 · 🧭 Capa E 360°
+                                    "capae_elegible": capae_elegible, "fam": fam, "mkey": mkey, "sel_name": o["name"],
+                                    "point": o.get("point"), "O": O, "ts_creada": time.time()})
 
                 cycle_hits.append({
                     "juego": juego_str,
@@ -5921,6 +5942,11 @@ def procesar_job_b(job: dict):
         except Exception as e:
             print(f"[CAPA E] registro: {type(e).__name__}: {e}")
     bajada_e = False                    # V4.3.6: la Capa E ya no baja ninguna 💵 (solo se mide en silencio)
+    if not bajada and prob_e is not None and p_mer is not None:
+        try:
+            capae_subir_a_cosecha(job, prob_e, float(p_mer))         # V4.3.7 · 🧭 Capa E 360°
+        except Exception as e:
+            print(f"[CAPA E 360] {type(e).__name__}: {e}")
     if bajada_e:
         aplicar_llave2_en_contra(job, "Capa E no respalda la señal")
     doble = job["validada"] and not bajada and ver == "CONFIRMA" and job.get("ritmo") != "contradice"
@@ -5998,6 +6024,75 @@ def procesar_job_b(job: dict):
     if not editado:
         send_telegram_id(f"🔑 <b>Llave 2 de la señal {id_visible(job['rh_id'])}</b> · {esc(job['juego'])}\n"
                          + "\n".join(lineas), reply_to=job.get("message_id"))
+
+
+def capae_subir_a_cosecha(job: dict, prob_e: float, p_mer: float) -> bool:
+    """V4.3.7 · 🧭 Capa E 360° (decisión de Sandy). La lectura de la Capa E acaba de llegar para una señal del
+    Laboratorio cuyo único freno fue la vertical en 🔍. Si su patrón (lado directo si respalda, ángulo opuesto si no)
+    está en 💵 por la Regla Maestra 360°, la señal sube a Cosecha con dinero real y sale a Telegram."""
+    if not (RM360_ON and CAPA_E_ON) or job.get("validada") or not job.get("capae_elegible"):
+        return False
+    nombre = "CAPAE" if prob_e >= p_mer else "CAPAE_OPUESTO"
+    patron = f"MOD|{nombre}"
+    if modulo_estado(nombre) != "COSECHA":
+        return False
+    ev = job.get("evento") or {}
+    com = parse_iso(ev.get("commence_time", ""))
+    if not com or com <= datetime.now(timezone.utc) + timedelta(minutes=1):
+        print(f"[CAPA E 360] {job.get('juego')}: el partido ya empezó")
+        return False
+    if time.time() - float(job.get("ts_creada") or 0) > CAPAE_MAX_DEMORA_SEG:
+        print(f"[CAPA E 360] {job.get('juego')}: lectura tardía, la cuota ya no es fresca")
+        return False
+    rec = EVENT_ALERTS.get(ev.get("id")) or {}
+    if rec.get("tier_pct_sum", 0.0) > 0 or any(l.get("cosecha") for l in rec.get("lados", [])):
+        print(f"[CAPA E 360] {job.get('juego')}: una sola entrada por partido")
+        return False
+    usd, pct, nivel, motivo = motor_escalera(rec.get("tier_pct_sum", 0.0), rm360_nivel_entrada(patron))
+    if motivo or usd <= 0:
+        print(f"[CAPA E 360] sin entrada: {motivo}")
+        return False
+    sport, fam, O = job["deporte"], job["fam"], float(job["O"])
+    angulo = "lado directo (la Capa E respalda)" if nombre == "CAPAE" else "ángulo opuesto 360° (la Capa E no respalda)"
+    titulo = MODULOS[nombre]
+    v36_exec("UPDATE signals SET etiqueta = ?, stake_usd = ?, stake_tier_pct = ?, modo = 'COSECHA', "
+             "motivo_observacion = NULL, regla = ? WHERE sig_id = ? AND etiqueta <> ?",
+             (ETQ_COSECHA, usd, pct, REGLA_CAPAE[nombre], job["sig"], ETQ_COSECHA))
+    rec = EVENT_ALERTS.setdefault(ev["id"], {"picks": [], "stake_sum": 0.0, "commence": com})
+    rec["tier_pct_sum"] = rec.get("tier_pct_sum", 0.0) + pct
+    marcado = False
+    for l in rec.setdefault("lados", []):
+        if l.get("sig") == job["sig"]:
+            l["cosecha"] = marcado = True
+    if not marcado:
+        rec["lados"].append({"fam": fam, "sel": job["sel_name"], "cosecha": True, "rh_id": job["rh_id"],
+                             "texto": _sel_txt(job["sel_name"], job.get("point"), fam), "sig": job["sig"]})
+    job["capae_cosecha"] = (usd, pct, nivel)     # el monto sale tal cual en su tarjeta (sin subidas silenciosas)
+    etq_mercado = {"spreads": "SPREAD", "totals": "TOTALS", "h2h": "MONEYLINE"}.get(fam, str(job.get("mkey", "")).upper())
+    sel = job["sel_name"] if fam == "h2h" else job["seleccion"]
+    msg = "\n".join([
+        f"<b>🧭 CAPA E 360° · {'🛡️ ESCUDO' if nivel == 'escudo' else ESCALERA_NOMBRE.get(nivel, nivel).upper()} · "
+        f"ID {id_visible(job['rh_id'])}</b>",
+        "💵 <b>COSECHA · INVERSIÓN VALIDADA</b> (Regla Maestra 360°)",
+        f"🕒 <b>{hora_inicio_miami(com)}</b>",
+        f"{icono_deporte(sport)} <b>{esc(liga_corta(sport))} · {esc(job['juego'])}</b>",
+        f"🎯 <b>{etq_mercado} · {esc(sel)} @ {job['cuota']}</b> en Hard Rock",
+        f"💵 <b>Invertir: ${usd:,.2f} · {pct:.2%}</b> · COSECHA ACTIVA",
+        "",
+        f"• {esc(titulo)} cerró {RM_TXT} y está en 💵 · {angulo}: lectura {prob_e:.0%} vs mercado {p_mer:.0%}.",
+        f"• Pasó toda la alineación de la Cosecha (filtros, biblioteca, Llave 2 sin dato duro en contra, una entrada por partido).",
+        f"• ROI estimado {job['roi']} · {texto_escalera(nivel, usd)}",
+    ])
+    enviar_disparo_hrb(linea_disparo_hrb(sport, fam, ev["away_team"], ev["home_team"], job["sel_name"],
+                                         job.get("point"), O, com))
+    mid = send_telegram_id(msg)
+    if mid:
+        try:
+            v36_exec("UPDATE signals SET tg_msg_id = ? WHERE sig_id = ?", (mid, job["sig"]))
+        except Exception:
+            pass
+    print(f"[CAPA E 360] {job.get('juego')} · {sel} sube a 💵 por {titulo} · ${usd:,.2f}")
+    return True
 
 
 def trabajador_capa_b():
@@ -6489,7 +6584,8 @@ def lineas_capa_e() -> list:
     if not CAPA_E_ON:
         return ["Capa E apagada (variable CAPA_E en Render)."]
     n, resp, nores, be, bm = _medir_capa_e()
-    estado = f"solo medición en silencio, fuera de todo filtro: {n} cerradas"
+    estado = (f"Regla Maestra 360° · lado directo {modulo_estado('CAPAE').lower()} · ángulo opuesto "
+              f"{modulo_estado('CAPAE_OPUESTO').lower()} · {n} cerradas · sube con {RM_TXT}")
     L = [f"Estado: {estado}"]
     if resp:
         L.append(f"Cuando respalda la señal: {_txt_stats(resp)}")
@@ -6668,7 +6764,9 @@ MODULOS = {"COMB_CRUZADA": "🎯 Combinadas · Sinergia Cruzada", "COMB_INTERNA"
            "FLUJO": "🌊 Canalizador de Flujo Puro",
            "ALT": "📐 Compuerta Alt-Line NCAAB",   # V3.9.9.2: la Regla Maestra abre y cierra la compuerta
            "BIBNO": "📚 Bloque NO de la biblioteca",
-           "DOG": "🐺 Competidor B · Underdogs +110 a +200"}   # V4.3.3: compite en paralelo con el Ecosistema A   # V4.3: lo gobierna la Regla Maestra 360°
+           "DOG": "🐺 Competidor B · Underdogs +110 a +200",
+           "CAPAE": "🧭 Capa E · lado directo (respalda la señal)",            # V4.3.7: Capa E 360°
+           "CAPAE_OPUESTO": "🧭 Capa E · ángulo opuesto 360° (no respalda la señal)"}   # V4.3.3: compite en paralelo con el Ecosistema A   # V4.3: lo gobierna la Regla Maestra 360°
 
 
 def v42_migrate():
@@ -6771,6 +6869,9 @@ def bibno_texto() -> str:
     return base + (" · elegible" if ok else " · midiendo")
 
 
+REGLA_CAPAE = {"CAPAE": "capae", "CAPAE_OPUESTO": "capae_op"}
+
+
 def _filas_modulo(nombre: str) -> list:
     try:
         if nombre == "BIBNO":
@@ -6787,6 +6888,15 @@ def _filas_modulo(nombre: str) -> list:
             rows = v36_rows("SELECT resultado, cuota, clv_pct, CASE WHEN COALESCE(stake_usd, 0) > 0 THEN 1 ELSE 0 END "
                             "AS inv FROM flujo WHERE COALESCE(modulo, 'FLUJO') = 'FLUJO' "
                             "AND resultado IN ('GANADA','PERDIDA','PUSH') ORDER BY commence_utc, created_utc")
+        elif nombre in ("CAPAE", "CAPAE_OPUESTO"):
+            # V4.3.7: cada señal con lectura de la Capa E, en orden de partido; directo si respalda, opuesto si no
+            cmp_ = ">=" if nombre == "CAPAE" else "<"
+            rows = v36_rows("SELECT s.resultado, s.cuota_entrada AS cuota, COALESCE(s.clv_pct, s.clv_novig_pct) AS clv_pct, "
+                            "CASE WHEN s.etiqueta = ? AND COALESCE(s.stake_usd, 0) > 0 AND s.regla = ? THEN 1 ELSE 0 END "
+                            "AS inv FROM capa_e e JOIN signals s ON s.sig_id = e.sig "
+                            f"WHERE e.prob IS NOT NULL AND e.p_mercado IS NOT NULL AND e.prob {cmp_} e.p_mercado "
+                            "AND s.resultado IN ('GANADA','PERDIDA','PUSH') ORDER BY s.commence_utc",
+                            (ETQ_COSECHA, REGLA_CAPAE[nombre]))
         elif nombre == "DOG":
             rows = v36_rows("SELECT resultado, cuota, clv_pct, CASE WHEN COALESCE(stake_usd, 0) > 0 THEN 1 ELSE 0 END "
                             "AS inv FROM flujo WHERE modulo = 'DOG' AND resultado IN ('GANADA','PERDIDA','PUSH') "
@@ -7563,7 +7673,7 @@ def manejar_comando(texto: str):
                       "/madurez — mapa 💵 Cosecha / 🔍 Laboratorio por liga y mercado\n"
                       "/promover LIGA MERCADO — pasa una vertical a 💵 · /laboratorio LIGA MERCADO — la pasa a 🔍\n"
                       "/auto LIGA MERCADO — la devuelve al mapa vivo automático\n"
-                      "/capae — cómo va la Capa E (¿Quién gana y quién pierde?)\n"
+                      "/capae — cómo va la Capa E 360° (lado directo y ángulo opuesto)\n"
                       "/balance — balance integral del ecosistema (el mismo de las 4 AM)\n"
                       "/silencio on|off — Laboratorio silencioso (solo llega la 💵 Cosecha)\n"
                       f"/regla — progreso de cada patrón hacia {RM_TXT} (Regla Maestra 360°, incluye 🐺 Competidor B)\n"
@@ -7914,7 +8024,7 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V4.3.6 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V4.3.7 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"🛡️ Escudo manda: bajo el pico, Escalera en escalón Escudo y toda 💵 con tope {ESCUDO_PISO_PCT:.1%} · 🌊 Flujo con filtros de la Cosecha y una entrada por partido · 📚 bloque NO de la biblioteca: {bibno_texto()}\n"
         f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES)) or 'ninguno (rotación estacional pura)'} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
         f"(360°: sube con {RM_TXT} en el lado directo o en el ESPEJO · entra en Escudo y pasa a Nivel 1 tras su primer "
@@ -7938,7 +8048,8 @@ def scanner_loop():
         f"Biblioteca: {PINECONE_NAMESPACE} · lectura enfocada por deporte {RAG_MIN}-{RAG_MAX} · regla spreads +{SPREAD_GRANDE:g} sin Pinnacle → 🔍\n"
         f"🎯 Cierre: citas {CITA_MIN_1} y {CITA_MIN_2} min antes · CLV real vs Pinnacle/consenso sin margen\n"
         f"📏 Pisos dinámicos: <b>{'ON' if PISOS_AUTO_ON else 'OFF'}</b> · un paso por noche en el cierre · piso duro {PISO_DURO:.1%}\n"
-        f"🧭 Capa E: fuera de todo filtro · solo se mide en silencio · /capae\n"
+        f"🧭 Capa E 360°: lado directo ({modulo_estado('CAPAE')}) y ángulo opuesto ({modulo_estado('CAPAE_OPUESTO')}) · "
+        f"sube con {RM_TXT} · entra en Escudo · hiberna con 1 fallo · /capae\n"
         f"🔑 Llave 2: tope diario vigente <b>{CAPA_B_MAX_DIA}</b> consultas · 🔪 quirúrgica: solo frena con datos duros "
         f"(baja confirmada que el mercado no refleja, línea desfasada o rota, cuota vieja) · Capa A y factores generales = "
         f"contexto en la Capa D\n"
