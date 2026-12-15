@@ -7300,6 +7300,24 @@ def lineas_vida() -> list:
         return [f"Sin lectura de la vida ahora mismo ({type(e).__name__})."]
 
 
+def texto_vida_arranque() -> str:
+    """V4.3.8: confirma en el arranque que vida_patrones.py quedó conectado (o por qué no)."""
+    if not vida:
+        STATE["vida"] = "NO DISPONIBLE"
+        return "NO DISPONIBLE (falta vida_patrones.py junto a main.py) · el radar sigue como la V4.3.7"
+    if not VIDA_ON:
+        STATE["vida"] = "APAGADA"
+        return "APAGADA (VIDA_ON=false)"
+    try:
+        n_v, n_p = len(vida.vivos()), len(vida.pendientes())
+    except Exception as e:
+        STATE["vida"] = "ERROR"
+        return f"conectada, sin lectura del disco ({type(e).__name__})"
+    STATE["vida"] = f"ACTIVA · {n_v} vivos · {n_p} abiertas"
+    return (f"ACTIVA · {n_v} patrones vivos en 💵 · {n_p} entradas abiertas · última racha en Telegram · "
+            f"disco {vida.RUTAS['dir']} · /vida")
+
+
 def enviar_vida_export() -> int:
     if not (VIDA_ON and vida):
         return 0
@@ -8218,7 +8236,8 @@ def scanner_loop():
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     send_telegram(
-        f"🚀 <b>Real Harvest Radar V4.3.7 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V4.3.8 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🌱 Capa de Vida y Régimen de Patrones: <b>{texto_vida_arranque()}</b>\n"
         f"🛡️ Escudo manda: bajo el pico, Escalera en escalón Escudo y toda 💵 con tope {ESCUDO_PISO_PCT:.1%} · 🌊 Flujo con filtros de la Cosecha y una entrada por partido · 📚 bloque NO de la biblioteca: {bibno_texto()}\n"
         f"🏛️ Pilares Base en 💵: {', '.join(sorted(PILARES)) or 'ninguno (rotación estacional pura)'} · ⚖️ Regla Maestra: <b>{'ON' if REGLA_MAESTRA_ON else 'OFF'}</b> "
         f"(360°: sube con {RM_TXT} en el lado directo o en el ESPEJO · entra en Escudo y pasa a Nivel 1 tras su primer "
