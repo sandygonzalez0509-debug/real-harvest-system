@@ -16,6 +16,7 @@ Fuentes (todas $0):
     suspensiones e investigaciones (titulares como evidencia).
   • Open-Meteo: clima solo en deportes al aire libre.
   • Apify: APAGADO (fase 2). Se enciende con APIFY_ACTIVO=1 y APIFY_TOKEN.
+  • V4.5 (19 dic 2026): contexto_partido() → viene de derrota y back-to-back por equipo, para el Descubridor.
 
 Variables de entorno en Render:
   DATA_DIR=/var/data/v2      (ya la tienes)
@@ -789,6 +790,33 @@ def preparar_llave2(evento: dict, capa_a: dict | None = None, prellenado: dict |
     ficha["no_aplica"] = estados.count("NO_APLICA")
     ficha["texto_llave2"] = texto_para_llave2(ficha)
     return ficha
+
+
+def contexto_partido(sport: str, home: str, away: str, commence_iso: str) -> dict | None:
+    """V4.5 (idea de Sandy, ESPN a $0): por equipo, si viene de derrota y si juega en back-to-back.
+    Usa el mismo caché en disco (calendario 24 h, scoreboard 15 min). Nunca lanza error: devuelve None."""
+    try:
+        ev = espn_evento(sport, home, away, commence_iso)
+        if not ev:
+            return None
+        inicio = _fecha(commence_iso)
+        comp = (ev.get("competitions") or [{}])[0]
+        equipos = {c.get("homeAway"): c.get("team", {}) for c in comp.get("competitors", [])}
+        out = {}
+        for lado in ("home", "away"):
+            tid = str((equipos.get(lado) or {}).get("id", ""))
+            hist = historial_equipo(sport, tid, inicio) if tid else []
+            if not hist:
+                out[lado] = {}
+                continue
+            ult = hist[-1]
+            descanso = (inicio - ult["fecha"]).total_seconds() / 86400
+            out[lado] = {"post_derrota": not ult["gano"], "b2b": descanso <= 1.25,
+                         "descanso_dias": round(descanso, 1)}
+        return out
+    except Exception as e:
+        log.warning("contexto_partido: %s", e)
+        return None
 
 
 def texto_para_llave2(ficha: dict) -> str:
