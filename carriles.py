@@ -10,6 +10,7 @@ Archivos en la carpeta de datos (DATA_DIR, en Render /var/data/v2):
   · doble_alineacion.csv   un renglón cada vez que un carril completa 3 de 3 en Doble Alineación
 
 Si este archivo no está junto a main.py, el radar sigue igual que la V4.3.8.
+V4.5 (19 dic 2026): lenguaje único — el carril que descansa queda "EN INVERNAL" (antes "EN LABORATORIO").
 """
 import csv
 import json
@@ -77,7 +78,7 @@ def _escribir_csv(d: dict):
         for t in c.get("tramos", []):
             fin = datetime.fromisoformat(t["baja"]) if t.get("baja") else ahora
             h = _horas(t["alta"], fin)
-            filas.append([patron, c.get("titulo", patron), "EN TELEGRAM" if not t.get("baja") else "EN LABORATORIO",
+            filas.append([patron, c.get("titulo", patron), "EN TELEGRAM" if not t.get("baja") else "EN INVERNAL",
                           t["alta"][:16].replace("T", " "), (t.get("baja") or "")[:16].replace("T", " "),
                           f"{h:.1f}", f"{h / 24:.2f}", t.get("motivo_alta", ""), t.get("motivo_baja", ""),
                           t.get("entradas", 0), t.get("ganadas", 0), t.get("diferentes", 0), _pct(t.get("roi")),
@@ -114,7 +115,7 @@ def alta(patron: str, titulo: str, motivo: str = "", doble: bool = False):
 
 
 def baja(patron: str, motivo: str = ""):
-    """El carril vuelve al Laboratorio silencioso: cierra su tramo con el tiempo de permanencia."""
+    """El carril vuelve a ❄️ Invernal (silencioso): cierra su tramo con el tiempo de permanencia."""
     with _LOCK:
         d = _leer()
         c = d.get(patron)
