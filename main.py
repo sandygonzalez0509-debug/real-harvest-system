@@ -1,4 +1,29 @@
 """
+V4.5 ÉLITE (19 dic 2026) — 🌾 Cosecha validada en disco, Invernal y Descubridor abierto (decisiones de Sandy).
+100% aditiva: todo lo de la V4.4 sigue igual (Regla Maestra 360°, carriles, Escudo, exposición simultánea, freno del
+10%, una entrada por partido, Capa de Vida, Lupita, Llave 2 quirúrgica, combinadas, ESPEJO, Competidor B).
+1) Telegram de día: solo llega la 💵 Cosecha validada en el disco. Al terminar cada partido que llegó como Cosecha,
+   sale al instante el CIERRE DE PARTIDO (GANADA o DIFERENTE, CLV de cierre, si el carril sigue en Cosecha o pasa a
+   ❄️ Invernal, y la Oportunidad Detectada 360°). La liquidación se acelera sola mientras haya Cosecha pendiente.
+   Los movimientos de la Regla Maestra y de las categorías pasan a La Voz del Radar.
+2) La Voz del Radar (4:00 AM y 9:00 AM) suma: "Motor Real Harvest activo 24/7", consumo de créditos contra el plan
+   de 5M, lo que aprendió el disco, 🔭 Anticipación, contexto ESPN, la unidad del día y propuestas del radar.
+3) Doble Referencia Aguda: Pinnacle + Circa Sports (circasports) contra Hard Rock FL (hardrockbet_fl/hardrockbet),
+   en una sola llamada de hasta 10 casas (cuesta 1 región). Frescura por mercado (last_update). Si Pinnacle y Circa
+   discrepan más de SHARPS_DIV_MAX, la señal queda en ❄️ Invernal con la marca "⚖️ SHARPS DIVIDIDOS".
+4) Doble de-vig: potencia y proporcional; manda siempre el más conservador. El 5%+ sigue a revisión (V3.9.3).
+5) Unidad real: arranque con $1,000 el 19 dic 2026 → escalera $25 → $50 → $75 → $100 (2.5% · 5% · 7.5% · 10% del
+   bankroll vivo), en dólares enteros, mínimo $25, y escalando sola con el bankroll. CAPITAL_REAL_DESDE separa el dinero real de la simulación.
+   Exposición simultánea y freno del 10% intactos.
+6) El CLV de cierre es el juez principal: la ⚡ Doble Alineación pide CLV de cierre positivo; la ventaja de entrada
+   queda como dato de apoyo, sin veto.
+7) Lenguaje único: "Cosecha" (activo) e "Invernal" (en observación) en Telegram, /var/data y Google Sheets.
+8) Descubridor abierto (descubridor.py): recorre el disco 24/7 buscando cualquier patrón con CLV de cierre a favor
+   (3 de 3, 5 de 7, 4 de 6, 2 de 2, después de derrota, back-to-back…). Entra en 🔭 Anticipación sin monto y sube a
+   💵 solo al confirmarse en partidos nuevos (3 de 3 con CLV ≥ 0.0%). 1 fallo en Cosecha → ❄️ Invernal.
+9) ESPN a $0: viene de derrota y back-to-back (fuentes.contexto_partido) como rasgos del Descubridor.
+10) Escaneo por ventanas: alta precisión de 4 h a 0 antes de cada partido; cadencia ligera de 1:00 a 9:00 AM ET
+    para lo lejano. /props mide qué player props traen Pinnacle, Circa y Hard Rock antes de abrir ese barrido.
 V4.4 ÉLITE (17 dic 2026) — 🛤️ Carriles propios, Doble Alineación y Escalera de capital (decisiones de Sandy).
 100% aditiva: todo lo de la V4.3.8 sigue igual (Regla Maestra 360°, Escudo, exposición simultánea, freno del 10%,
 filtros de la Cosecha, una entrada por partido, Capa de Vida, Lupita, Llave 2 quirúrgica).
@@ -333,7 +358,7 @@ DOG_CUOTA_MAX = float(os.getenv("DOG_CUOTA_MAX", "3.00"))    # +200
 DOG_ROI_MIN = float(os.getenv("DOG_ROI_MIN", "0.015"))      # ventaja de precio mínima frente al precio justo
 # V4.3.3 · 🔑 Llave 2 quirúrgica: solo estas variables (datos duros) pueden frenar una señal
 LLAVE2_DUROS = ("lesiones", "movimiento_linea")
-PRE_PARTIDO_H = float(os.getenv("PRE_PARTIDO_H", "2.0"))   # ventana previa al partido con escaneo turbo
+PRE_PARTIDO_H = float(os.getenv("PRE_PARTIDO_H", "4.0"))   # ventana previa al partido con escaneo turbo
 # V4.1 · ⏱️ Reloj por cercanía (cada deporte según su próximo partido, 24/7)
 GAP_CALIENTE_PICO = int(os.getenv("GAP_CALIENTE_PICO", "180"))   # partido a ≤ PRE_PARTIDO_H y hora pico: 3 min
 GAP_CALIENTE = int(os.getenv("GAP_CALIENTE", "240"))             # partido a ≤ PRE_PARTIDO_H fuera de pico: 4 min
@@ -379,6 +404,27 @@ DA_CLV_N3 = float(os.getenv("DA_CLV_N3", "0.03"))      # $100: CLV de cierre pro
 DA_VENT_N3 = float(os.getenv("DA_VENT_N3", "0.035"))   #       y ventaja de entrada de la señal ≥ 3.5%
 VOZ_PROACTIVA_ON = os.getenv("VOZ_PROACTIVA", "true").lower() == "true"   # carriles acelerando / en zona de ajuste
 ACELERA_CLV_MIN = float(os.getenv("ACELERA_CLV_MIN", "0.02"))             # M5 de arranque para "acelerando"
+# V4.5 ÉLITE · 🌾 Cosecha validada en disco, ❄️ Invernal y 🔭 Descubridor abierto (decisiones de Sandy, 19 dic)
+V45_ON = os.getenv("V45", "true").lower() == "true"
+CAPITAL_REAL_DESDE = (os.getenv("CAPITAL_REAL_DESDE") or "").strip()      # AAAA-MM-DD: el bankroll cuenta desde aquí
+UNIDAD_V45_ON = os.getenv("UNIDAD_V45", "true").lower() == "true"         # escalera $25 → $50 → $75 → $100 sobre $1,000
+UNIDAD_PCTS = [float(x) for x in os.getenv("UNIDAD_PCTS", "0.025,0.05,0.075,0.10").split(",")]  # escudo,n1,n2,n3
+UNIDAD_MIN_USD = float(os.getenv("UNIDAD_MIN_USD", "25"))                 # entrada mínima: $25
+DA_SOLO_CIERRE = os.getenv("DA_SOLO_CIERRE", "true").lower() == "true"    # el CLV de cierre es el juez principal
+DEVIG_DOBLE_ON = os.getenv("DEVIG_DOBLE", "true").lower() == "true"       # potencia + proporcional, el más conservador
+SHARPS_DIV_MAX = float(os.getenv("SHARPS_DIV_MAX", "0.03"))               # Pinnacle vs Circa: 3 puntos de probabilidad
+SHARPS_DIV_TXT = "⚖️ SHARPS DIVIDIDOS"
+CIERRE_INSTANTE_ON = os.getenv("CIERRE_INSTANTE", "true").lower() == "true"
+CIERRE_RAPIDO_MIN = int(os.getenv("CIERRE_RAPIDO_MIN", "15"))             # cada cuánto se busca el marcador final
+AVISOS_A_VOZ = os.getenv("AVISOS_A_VOZ", "true").lower() == "true"        # de día solo Cosecha; lo demás a la Voz
+DESC_ON = os.getenv("DESCUBRIDOR", "true").lower() == "true"
+DESC_CADA_MIN = int(os.getenv("DESC_CADA_MIN", "20"))
+DESC_DIAS = int(os.getenv("DESC_DIAS", "45"))
+DESC_CTX_MAX = int(os.getenv("DESC_CTX_MAX", "60"))                       # contextos ESPN nuevos por pasada
+PLAN_CREDITOS = int(os.getenv("PLAN_CREDITOS", "5000000"))
+LIGERA_INI_ET = float(os.getenv("LIGERA_INI_ET", "1"))
+LIGERA_FIN_ET = float(os.getenv("LIGERA_FIN_ET", "9"))
+LIGERA_FACTOR = float(os.getenv("LIGERA_FACTOR", "3"))
 
 # --- LLAVES DESDE VARIABLES DE ENTORNO (Render -> Environment) ---
 ODDS_API_KEY = (os.getenv("ODDS_API_KEY") or "").strip()
@@ -703,7 +749,7 @@ PERIOD_MAX_SKEW_SEC = int(os.getenv("PERIOD_MAX_SKEW_SEC", "120"))
 SMART_SCHEDULING = os.getenv("SMART_SCHEDULING", "true").lower() == "true"
 
 TARGET_BOOKS = [b.strip() for b in os.getenv("TARGET_BOOKS", "hardrockbet_fl,hardrockbet").split(",") if b.strip()]
-SHARP_BOOKS = [b.strip() for b in os.getenv("SHARP_BOOKS", "pinnacle,lowvig,betonlineag,betfair_ex_eu").split(",") if b.strip()]
+SHARP_BOOKS = [b.strip() for b in os.getenv("SHARP_BOOKS", "pinnacle,circasports,lowvig,betonlineag").split(",") if b.strip()]
 REF_BOOKS = [b.strip() for b in os.getenv("REF_BOOKS", "draftkings,fanduel,betmgm,williamhill_us").split(",") if b.strip()]
 
 MIN_ROI = float(os.getenv("MIN_ROI", "0.025"))
@@ -882,7 +928,7 @@ def format_cycle_summary(cycle_hits: list, mode_label: str) -> str:
 
     return (
         f"📊 <b>RESUMEN DE ESCANEO [{mode_label}] ({total} {cuota_word} por la biblioteca)</b>\n"
-        f"• 💵 Cosecha: <b>{sum(1 for x in cycle_hits if x.get('cosecha'))}</b> | 🔍 Laboratorio: "
+        f"• 💵 Cosecha: <b>{sum(1 for x in cycle_hits if x.get('cosecha'))}</b> | ❄️ Invernal: "
         f"<b>{sum(1 for x in cycle_hits if not x.get('cosecha') and not x.get('actualizacion'))}</b>"
         + (f" | 🔁 Actualizaciones: <b>{sum(1 for x in cycle_hits if x.get('actualizacion'))}</b>"
            if any(x.get('actualizacion') for x in cycle_hits) else "") + "\n"
@@ -1074,6 +1120,24 @@ def fair_probs(market: dict) -> dict:
         probs = [v / total for v in raw]
 
     return {outcome_key(o): p for o, p in zip(outs, probs)}
+
+
+def fair_probs_doble(market: dict) -> dict:
+    """V4.5: de-vig por potencia y proporcional; para cada lado queda la probabilidad MÁS BAJA (la conservadora)."""
+    global DEVIG_METHOD
+    if not DEVIG_DOBLE_ON:
+        return fair_probs(market)
+    original = DEVIG_METHOD
+    try:
+        DEVIG_METHOD = "power"
+        a = fair_probs(market)
+        DEVIG_METHOD = "multiplicative"
+        b = fair_probs(market)
+    finally:
+        DEVIG_METHOD = original
+    if not a or not b:
+        return a or b
+    return {k: min(a[k], b.get(k, a[k])) for k in a}
 
 
 def estimate_push_prob(mkey: str, point) -> float | None:
@@ -1864,7 +1928,7 @@ def build_reference_map(sport: str, tmarket: dict, target_dt: datetime, books: d
 
             m_keys = {outcome_key(o) for o in m["outcomes"]}
             if m_keys == wanted:
-                probs = fair_probs(m)
+                probs = fair_probs_doble(m)
                 if probs:
                     (exact_sharp if bk in allowed_sharp else exact_ref)[bk] = probs
                     best_alt_candidate = None
@@ -1875,7 +1939,7 @@ def build_reference_map(sport: str, tmarket: dict, target_dt: datetime, books: d
                 and fam in ("spreads", "totals")
                 and {name for name, _ in m_keys} == wanted_names
             ):
-                probs = fair_probs(m)
+                probs = fair_probs_doble(m)
                 if not probs:
                     continue
                 projected = {}
@@ -1903,7 +1967,7 @@ def build_reference_map(sport: str, tmarket: dict, target_dt: datetime, books: d
         if best_alt_candidate is not None:
             (alt_sharp if bk in allowed_sharp else alt_ref)[bk] = best_alt_candidate
 
-    method_tag = "Power" if DEVIG_METHOD != "multiplicative" else "Mult"
+    method_tag = ("Doble" if DEVIG_DOBLE_ON else ("Power" if DEVIG_METHOD != "multiplicative" else "Mult"))
 
     def _build_consensus(obs_dict: dict) -> tuple[dict, dict]:
         if len(obs_dict) < MIN_REF_BOOKS:
@@ -1936,6 +2000,11 @@ def build_reference_map(sport: str, tmarket: dict, target_dt: datetime, books: d
                 STATE["dispersion_rejected"] += 1
                 continue
             label = _sharp_label(list(exact_sharp.keys()), method_tag)
+            # V4.5 · ⚖️ Pinnacle y Circa discrepan → la señal queda en observación (no llega como Cosecha)
+            if "pinnacle" in exact_sharp and "circasports" in exact_sharp and \
+                    abs(exact_sharp["pinnacle"][k] - exact_sharp["circasports"][k]) > SHARPS_DIV_MAX:
+                label += f" {SHARPS_DIV_TXT}"
+                STATE["sharps_divididos"] = STATE.get("sharps_divididos", 0) + 1
             result[k] = (p_sharp, label, len(exact_sharp), 1.0, 0.0)
             continue
 
@@ -2249,6 +2318,23 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                                                       o.get("point"), edad=age_t, gate_vertical=False)[0] == ETQ_COSECHA
                 except Exception as e:
                     print(f"[CAPA E 360] elegible: {type(e).__name__}: {e}")
+            # V4.5 · 🔭 Descubridor: un patrón confirmado en partidos nuevos abre la Cosecha a la señal que solo frenaba
+            # la vertical en Invernal (pasa toda la alineación: filtros, biblioteca, una entrada por partido).
+            desc_patron = None
+            if (V45_ON and DESC_ON and descubridor and not es_actualizacion and etiqueta != ETQ_COSECHA
+                    and not fuerza_lab and not biblioteca_no and not is_period):
+                try:
+                    if capae_elegible or decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport, roi_cal,
+                                                          o.get("point"), edad=age_t, gate_vertical=False)[0] == ETQ_COSECHA:
+                        hallado = descubridor.coincide(sport, fam, o["name"], o.get("point"), O, juego_str,
+                                                       ev["commence_time"])
+                        if hallado:
+                            desc_patron = "DESC|" + hallado[0]
+                            etiqueta = ETQ_COSECHA
+                            motivo_etq = f"🔭 patrón descubierto y confirmado en partidos nuevos: {hallado[1]}"
+                            capae_elegible = False
+                except Exception as e:
+                    print(f"[DESCUBRIDOR] coincide: {type(e).__name__}: {e}")
             used_tier = (ev_rec_existing or {}).get("tier_pct_sum", 0.0) if ev_rec_existing else 0.0
             tier_monto = tier_code
             alt_tope = False
@@ -2296,6 +2382,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 if not motivo_motor:
                     # V4.3: el patrón que la habilitó decide el escalón (Escudo hasta su primer acierto, luego Nivel 1)
                     patron = "MOD|BIBNO" if regla_bibno else f"VERT|{grupo_de(sport, fam)}"
+                    if desc_patron:
+                        patron = desc_patron            # V4.5: escalón del patrón descubierto (entra en Escudo)
                     # V4.4: ⚡ Doble Alineación del carril + ventaja de entrada de esta señal deciden el escalón
                     stake_usd, stake_tier_pct, nivel_esc, motivo_motor = motor_escalera_v44(used_tier, patron, roi)
                 if motivo_motor:
@@ -2383,7 +2471,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 if subio_alt and original is not None:
                     partes_c.append(f"nivel {str(original['nivel'] or '').upper()} → {tier_code.upper()}")
                 cambios_txt = " · ".join(partes_c) or "mejoró la señal"
-            estado_original = "💵 COSECHA" if etiqueta == ETQ_COSECHA else "🔍 LABORATORIO"
+            estado_original = "💵 COSECHA" if etiqueta == ETQ_COSECHA else "❄️ INVERNAL"
             # 1. Nivel · ID · rango
             tier_vista = "micro" if (etiqueta == ETQ_COSECHA and not es_actualizacion and (monto_plano or alt_tope)) else tier_code
             rango_vista = (f"ROI {roi:+.1%} · monto MICRO" if tier_vista != tier_code else RANGO_TXT.get(tier_code, ''))
@@ -2398,7 +2486,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 linea_estado = "💵 <b>COSECHA · INVERSIÓN VALIDADA</b>"
                 linea_inv = f"💵 <b>Invertir: {txt_monto(stake_usd, stake_tier_pct)}</b> · COSECHA ACTIVA"
             else:
-                linea_estado = "🔍 <b>LABORATORIO · EN MONITOREO</b>"
+                linea_estado = "❄️ <b>INVERNAL · EN OBSERVACIÓN</b>"
                 linea_inv = "💵 Invertir: $0.00 · SOLO OBSERVACIÓN"
             # V3.9.7: línea 5 con el mercado en mayúsculas al inicio (SPREAD · TOTALS · MONEYLINE)
             etiqueta_mercado = {"spreads": "SPREAD", "totals": "TOTALS", "h2h": "MONEYLINE"}.get(fam, mkey.upper())
@@ -2427,7 +2515,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 motivo_txt = motivo_etq
             bloque_7 = []
             # V4.3.8 · 🌱 patrón que habilitó esta 💵 (para su línea de CLV y su vida en Telegram)
-            patron_vida = (("MOD|BIBNO" if regla_bibno else f"VERT|{grupo_de(sport, fam)}")
+            patron_vida = ((desc_patron or ("MOD|BIBNO" if regla_bibno else f"VERT|{grupo_de(sport, fam)}"))
                            if (etiqueta == ETQ_COSECHA and not es_actualizacion) else None)
             linea_vida = vida_linea(patron_vida)
             if es_actualizacion:
@@ -2616,7 +2704,7 @@ ETQ_COSECHA = "⭐ JUGADA DE COSECHA (RENTABILIDAD VERIFICADA)"
 ETQ_CALIB = "🔍 EN CALIBRACIÓN (SOLO OBSERVACIÓN)"
 # V3.8.1: nombres visibles en Telegram (la base de datos conserva los valores de arriba)
 VER_VALIDADA = "💵 COSECHA"
-VER_MONITOREO = "🔍 LABORATORIO"
+VER_MONITOREO = "❄️ INVERNAL"
 SEPARADOR = "───────────────"
 
 SPORT_SHORT = {
@@ -2865,8 +2953,12 @@ def evaluar_categorias():
                          (now, cat, "pausa" if nuevo == "calibracion" else "reactiva", n, clv, neto))
             except Exception as e:
                 print(f"[CATEGORÍAS] evento: {type(e).__name__}: {e}")
-            if nuevo == "calibracion":
-                send_telegram(f"🔍 <b>Categoría a 🔍 laboratorio:</b> {esc(cat)}\n• {len(inv)} jugadas con inversión · "
+            if nuevo == "calibracion" and AVISOS_A_VOZ:
+                v45_a_voz(f"🔍 Categoría {esc(cat)} a invernal · {len(inv)} jugadas con inversión · CLV {clv_txt}")
+            elif AVISOS_A_VOZ:
+                v45_a_voz(f"💵 Categoría {esc(cat)} restaurada a Cosecha · {n} señales cerradas · CLV {clv_txt}")
+            elif nuevo == "calibracion":
+                send_telegram(f"🔍 <b>Categoría a ❄️ invernal:</b> {esc(cat)}\n• {len(inv)} jugadas con inversión · "
                               f"CLV {clv_txt} · dinero real {neto_real_u * unidad:+,.2f} USD\n"
                               f"• Sus próximas señales llegarán como 🔍 solo observación.")
             else:
@@ -2978,14 +3070,14 @@ def construir_reporte(titulo: str = "REPORTE MATUTINO") -> str:
     L.append("<b>Últimas 24 horas</b>")
     L.append(f"• Enviadas: {len(dia)} (💵 {len(cos(dia))} · 🔍 {len(cal(dia))})")
     L += ["• " + x for x in _linea_resumen("💵 Cosecha", _resumen(dia))]
-    L += ["• " + x for x in _linea_observacion("🔍 Laboratorio", _resumen_observacion(cal(dia)))]
+    L += ["• " + x for x in _linea_observacion("❄️ Invernal", _resumen_observacion(cal(dia)))]
     L.append("")
     L.append("<b>Acumulado histórico (todo el disco)</b>")
     n_prev = len(previas(todas))
     L.append(f"• Registradas: {len(todas)} (💵 {len(cos(todas))} · 🔍 {len(cal(todas))}"
              + (f" · anteriores a la V3.6: {n_prev}" if n_prev else "") + ")")
     L += ["• " + x for x in _linea_resumen("💵 Cosecha (rentabilidad real)", _resumen(todas))]
-    L += ["• " + x for x in _linea_observacion("🔍 Laboratorio", _resumen_observacion(cal(todas)))]
+    L += ["• " + x for x in _linea_observacion("❄️ Invernal", _resumen_observacion(cal(todas)))]
     if n_prev:
         L += ["• " + x for x in _linea_observacion("Señales anteriores a la V3.6", _resumen_observacion(previas(todas)))]
 
@@ -3061,7 +3153,7 @@ def enviar_largo(texto: str):
 EXPORT_COLS = ["Fecha_Miami", "ID", "Liga", "Partido", "Mercado", "Seleccion", "Cuota_HRB", "Etiqueta",
                "ROI_Estimado", "CLV", "Gana_al_cierre", "Inversion_USD", "Resultado", "Neto_USD",
                "Linea_Cierre", "Cuota_Cierre_HRB", "Fuente_Cierre", "Doble_Llave", "Llave2", "Senal_origen", "Etiquetas",
-               "Modo", "Motivo_Laboratorio", "Conflicto_Partido", "Subio_por_Alt", "ROI_Original",
+               "Modo", "Motivo_Invernal", "Conflicto_Partido", "Subio_por_Alt", "ROI_Original",
                "Marcador"]                                     # V4.2: marcador final al final (no mueve columnas)
 EXPORT_NOCHE = os.getenv("EXPORT_NOCHE", "true").lower() == "true"
 
@@ -3551,6 +3643,8 @@ def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", 
                      gate_vertical=True):
     if is_period_market(mkey) or fam not in ("spreads", "totals", "h2h"):
         return ETQ_CALIB, "mercado de periodo"
+    if SHARPS_DIV_TXT in str(source):
+        return ETQ_CALIB, f"{SHARPS_DIV_TXT}: Pinnacle y Circa discrepan más de {SHARPS_DIV_MAX:.0%} (V4.5)"
     h2h_libre = es_h2h_libre(sport, fam, O, roi, source, alt_delta, edad)
     motivo_perfil = bloqueo_perfil(fam, O, roi, linea, sin_trampa=h2h_libre)
     if motivo_perfil:
@@ -3573,7 +3667,7 @@ def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", 
     if roi_cal is not None and roi_cal < piso and not (NUCLEO_MANDA_ENTRADA and es_nucleo(sport, fam)):
         return ETQ_CALIB, f"la calibración baja la ventaja a {roi_cal:+.1%}"
     if categoria_estado(categoria) == "calibracion" and not es_nucleo(sport, fam):
-        return ETQ_CALIB, f"categoría {categoria} en laboratorio"
+        return ETQ_CALIB, f"categoría {categoria} en invernal"
     if sport and RM360_ON:
         if meta_get(f"madurez|{grupo_de(sport, fam)}") == "LABORATORIO":
             return ETQ_CALIB, f"vertical {grupo_de(sport, fam)} en 🔍 por decisión de Sandy (/laboratorio)"
@@ -3584,7 +3678,7 @@ def decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport="", 
         if meta_get(f"madurez|{grupo_de(sport, fam)}") == "LABORATORIO":
             return ETQ_CALIB, f"vertical {grupo_de(sport, fam)} en 🔍 por decisión de Sandy (/laboratorio)"
     elif sport and madurez_de(sport, fam) != "COSECHA":
-        return ETQ_CALIB, f"vertical {grupo_de(sport, fam)} en 🔍 laboratorio (mapa de madurez)"
+        return ETQ_CALIB, f"vertical {grupo_de(sport, fam)} en ❄️ invernal (mapa de madurez)"
     if alt_delta > 0:
         return ETQ_COSECHA, (MOTIVO_ALT_COMPUERTA if compuerta_alt_abierta() else MOTIVO_ALT39)
     if h2h_libre and roi >= ROI_TRAMPA_MIN:
@@ -3632,13 +3726,15 @@ def _historial_dinero():
             filas.append((r["settled_utc"] or r["created_utc"] or "", r["resultado"], float(r["neto_usd"] or 0), r["clv"]))
     except Exception:
         pass
-    for tabla in ("combinadas", "flujo", "sombra"):          # V4.3: el 🪞 ESPEJO con dinero real vive en sombra
+    for tabla in ("combinadas", "flujo", "sombra"):  # (V4.5: CAPITAL_REAL_DESDE filtra al final)          # V4.3: el 🪞 ESPEJO con dinero real vive en sombra
         try:
             for r in v36_rows(f"""SELECT settled_utc, created_utc, resultado, neto_usd, clv_pct AS clv FROM {tabla}
                                   WHERE COALESCE(stake_usd, 0) > 0 AND resultado IN ('GANADA','PERDIDA','PUSH')"""):
                 filas.append((r["settled_utc"] or r["created_utc"] or "", r["resultado"], float(r["neto_usd"] or 0), r["clv"]))
         except Exception:
             pass
+    if CAPITAL_REAL_DESDE:
+        filas = [f for f in filas if str(f[0]) >= CAPITAL_REAL_DESDE]   # V4.5: solo el dinero real
     return sorted(filas, key=lambda x: x[0])
 
 
@@ -3965,7 +4061,14 @@ def monto_kelly_nucleo(br: float, k: float, libre: float) -> float:
 # ---------------- V4.0 ÉLITE · 🪜 Escalera Firme de Cosecha Validada (decisión de Sandy, 12 dic) ----------------
 
 def escalera_monto(nivel: str) -> float:
-    """Monto del escalón, proporcional a ESCALERA_BANKROLL / 1000 ($1,000 → 50/75/100 · escudo 25)."""
+    """Monto del escalón, proporcional a ESCALERA_BANKROLL / 1000 ($1,000 → 50/75/100 · escudo 25).
+    V4.5 (decisión de Sandy, 19 dic): arranca con $1,000 → $25 · $50 · $75 · $100 (2.5% · 5% · 7.5% · 10% del bankroll
+    vivo), en dólares enteros y nunca menos de $25. El escalón lo decide el propio ecosistema: Escudo $25 hasta el
+    primer acierto en vivo del patrón, $50 después, y $75 / $100 con ⚡ Doble Alineación según el margen de CLV de
+    cierre del carril y la ventaja de la señal (techo TECHO_DA solo para $75 y $100). Crece sola con el bankroll."""
+    if UNIDAD_V45_ON:
+        pct = dict(zip(("escudo", "n1", "n2", "n3"), UNIDAD_PCTS)).get(nivel, UNIDAD_PCTS[0])
+        return float(max(UNIDAD_MIN_USD, math.floor(bankroll_actual() * pct + 1e-9)))
     return round(ESCALERA_USD[nivel] * ESCALERA_BANKROLL / ESCALERA_BASE, 2)
 
 
@@ -3988,7 +4091,8 @@ def escalera_escudo() -> tuple[bool, int]:
     seguidos = 0
     try:
         filas = v36_rows("SELECT resultado FROM signals WHERE etiqueta = ? AND COALESCE(stake_usd, 0) > 0 "
-                         "AND resultado IN ('GANADA','PERDIDA') ORDER BY COALESCE(settled_utc, created_utc)", (ETQ_COSECHA,))
+                         "AND resultado IN ('GANADA','PERDIDA') AND COALESCE(settled_utc, created_utc) >= ? "
+                         "ORDER BY COALESCE(settled_utc, created_utc)", (ETQ_COSECHA, CAPITAL_REAL_DESDE))
         for r in filas:
             seguidos = seguidos + 1 if r["resultado"] == "PERDIDA" else 0
     except Exception as e:
@@ -4059,6 +4163,8 @@ def doble_alineacion(patron: str):
     clvs = [float(f["clv"]) for f in ult]
     rois = [f.get("roi") for f in ult]
     ok = all(c > 0 for c in clvs) and all(r is not None and float(r) > 0 for r in rois)
+    if DA_SOLO_CIERRE:
+        ok = all(c > 0 for c in clvs)           # V4.5: la ventaja de entrada informa, el CLV de cierre decide
     m_clv = statistics.mean(clvs)
     m_roi = statistics.mean(float(r) for r in rois) if all(r is not None for r in rois) else None
     return ok, m_clv, m_roi, ult
@@ -4110,6 +4216,8 @@ def linea_doble(patron: str) -> str:
 
 def txt_monto(usd: float, pct: float) -> str:
     """V4.4: el monto con su % exacto sobre el bankroll vivo (precisión total, también en las entradas de Escudo)."""
+    if UNIDAD_V45_ON and abs(usd - round(usd)) < 0.005:
+        return f"${usd:,.0f} · {pct:.2%} de ${bankroll_actual():,.2f}"          # V4.5: dólares enteros
     return f"${usd:,.2f} · {pct:.2%} de ${bankroll_actual():,.2f}"
 
 
@@ -4267,7 +4375,11 @@ def liquidar_resultados(force: bool = False) -> int:
             avisos = regla_maestra()
             if avisos:
                 guardar_aprendizaje_extra(avisos)
-                enviar_largo("⚖️ <b>REGLA MAESTRA · el ecosistema se movió</b>\n" + "\n".join(f"• {x}" for x in avisos))
+                if AVISOS_A_VOZ:
+                    for x in avisos:
+                        v45_a_voz("⚖️ " + x)          # V4.5: de día solo Cosecha; el movimiento va a la Voz
+                else:
+                    enviar_largo("⚖️ <b>REGLA MAESTRA · el ecosistema se movió</b>\n" + "\n".join(f"• {x}" for x in avisos))
         except Exception as e:
             print(f"[REGLA MAESTRA] {type(e).__name__}: {e}")
         return cerradas
@@ -5125,7 +5237,7 @@ def lineas_cierre(todas) -> list:
         if val:
             partes.append(_linea_clv("💵 Cosecha", [float(r["clv_pct"]) for r in val]))
         if mon:
-            partes.append(_linea_clv("🔍 Laboratorio", [float(r["clv_pct"]) for r in mon]))
+            partes.append(_linea_clv("❄️ Invernal", [float(r["clv_pct"]) for r in mon]))
         if sh:
             partes.append(_linea_clv("CLV Sombras (bajo el piso, aparte)", [float(r["clv_pct"]) for r in sh]))
         if partes:
@@ -5149,7 +5261,7 @@ def lineas_filtro_categorias() -> list:
         clv = f"{float(e['clv']) * 100:+.2f}%" if e["clv"] is not None else "sin dato"
         datos = f"{e['n']} cerradas · CLV {clv} · balance {float(e['neto'] or 0):+.2f} u"
         if e["accion"] == "pausa":
-            L.append(f"⏸️ {esc(e['categoria'])} pasó a 🔍 laboratorio ({datos}). Sus señales siguen llegando para observarlas.")
+            L.append(f"⏸️ {esc(e['categoria'])} pasó a ❄️ invernal ({datos}). Sus señales siguen llegando para observarlas.")
         else:
             L.append(f"▶️ {esc(e['categoria'])} volvió a 💵 cosecha ({datos}).")
     return L
@@ -6175,7 +6287,7 @@ def procesar_job_b(job: dict):
         base = base.replace(job["linea_inv"], f"💵 <b>Invertir: $0.00 · {quien} EN CONTRA</b> · ⛔ esta señal ya no "
                                               "es para invertir", 1)
         if job.get("linea_estado"):
-            base = base.replace(job["linea_estado"], f"🔍 <b>LABORATORIO · EN MONITOREO</b> (bajó de 💵 por la "
+            base = base.replace(job["linea_estado"], f"❄️ <b>INVERNAL · EN OBSERVACIÓN</b> (bajó de 💵 por la "
                                                      f"{'Llave 2' if bajada else 'Capa E'})", 1)
     if doble and job.get("linea_estado"):
         base = base.replace(job["linea_estado"], f"💵💵 <b>{ETQ_DOBLE.replace('💵💵 ', '')} · INVERSIÓN VALIDADA</b>", 1)
@@ -6203,7 +6315,7 @@ def procesar_job_b(job: dict):
 
 def capae_subir_a_cosecha(job: dict, prob_e: float, p_mer: float) -> bool:
     """V4.3.7 · 🧭 Capa E 360° (decisión de Sandy). La lectura de la Capa E acaba de llegar para una señal del
-    Laboratorio cuyo único freno fue la vertical en 🔍. Si su patrón (lado directo si respalda, ángulo opuesto si no)
+    Invernal cuyo único freno fue la vertical en 🔍. Si su patrón (lado directo si respalda, ángulo opuesto si no)
     está en 💵 por la Regla Maestra 360°, la señal sube a Cosecha con dinero real y sale a Telegram."""
     if not (RM360_ON and CAPA_E_ON) or job.get("validada") or not job.get("capae_elegible"):
         return False
@@ -6601,7 +6713,7 @@ def texto_madurez() -> str:
         if r["clv"] is not None:
             d["clv"].append(float(r["clv"]))
     claves = sorted(set(MADUREZ) | set(stats), key=lambda k: (-stats.get(k, {}).get("n", 0), k))
-    L = ["🗺️ <b>MAPA DE MADUREZ · liga × mercado</b>", "💵 = Cosecha (lista para invertir) · 🔍 = Laboratorio", ""]
+    L = ["🗺️ <b>MAPA DE MADUREZ · liga × mercado</b>", "💵 = Cosecha (lista para invertir) · 🔍 = Invernal", ""]
     sin_muestra = []
     for k in claves:
         estado = madurez_clave(k)
@@ -6617,7 +6729,7 @@ def texto_madurez() -> str:
         else:
             sin_muestra.append(k)
     if sin_muestra:
-        L.append(f"🔍 Sin muestra cerrada todavía: {len(sin_muestra)} verticales en laboratorio")
+        L.append(f"🔍 Sin muestra cerrada todavía: {len(sin_muestra)} verticales en invernal")
     L += ["", "Para mover una vertical: /promover NBA TOTALS · /laboratorio NBA TOTALS",
           "Para devolverla al mapa vivo automático: /auto NBA TOTALS"]
     return "\n".join(L)
@@ -6635,9 +6747,9 @@ def cambiar_madurez(texto: str, estado: str) -> str:
         meta_set(f"madurez|{liga}|{fam}", "")
         actual = madurez_clave(f"{liga}|{fam}")
         return (f"Listo: <b>{liga}|{fam}</b> vuelve al mapa vivo automático "
-                f"(hoy en {'💵 COSECHA' if actual == 'COSECHA' else '🔍 LABORATORIO'}).")
+                f"(hoy en {'💵 COSECHA' if actual == 'COSECHA' else '❄️ INVERNAL'}).")
     meta_set(f"madurez|{liga}|{fam}", estado)
-    icono = "💵 COSECHA" if estado == "COSECHA" else "🔍 LABORATORIO"
+    icono = "💵 COSECHA" if estado == "COSECHA" else "❄️ INVERNAL"
     return f"Listo: <b>{liga}|{fam}</b> queda en {icono} (manual: el mapa vivo la respeta). Aplica desde la próxima señal."
 
 
@@ -6720,7 +6832,7 @@ def revisar_mapa_vivo() -> list:
                 cambios.append(f"🌾 <b>{esc(g)}</b> sube a 💵 Cosecha: {_txt_stats(todo)}.")
         elif ultimas is not None and ultimas[3] < 0 and ultimas[4] is not None and ultimas[4] < 0:
             meta_set(f"madurez_auto|{g}", "LABORATORIO")
-            cambios.append(f"🔍 <b>{esc(g)}</b> vuelve a Laboratorio para seguir afinándose: últimas {MV_BAJA_N} "
+            cambios.append(f"🔍 <b>{esc(g)}</b> vuelve a Invernal para seguir afinándose: últimas {MV_BAJA_N} "
                            f"{_txt_stats(ultimas)}.")
     return cambios
 
@@ -7280,7 +7392,7 @@ def _bibno_decidir(patron: str, titulo: str, filas: list):
     if st_u and len(ult) >= BIBNO_VENTANA and (st_u[3] < 0 or (st_u[4] is not None and st_u[4] < 0)):
         meta_set(clave_estado, "LABORATORIO")
         meta_set(clave_subio, "0")
-        return (f"🔍 <b>{esc(titulo)}</b> vuelve a calibrarse en el Laboratorio silencioso: sus últimas {BIBNO_VENTANA} "
+        return (f"🔍 <b>{esc(titulo)}</b> vuelve a calibrarse en ❄️ Invernal (silencioso): sus últimas {BIBNO_VENTANA} "
                 f"quedaron en {_txt_stats(st_u)}; regresa a 💵 cuando su muestra vuelva a ROI y CLV positivos.")
     return None
 
@@ -7317,7 +7429,7 @@ def _comb_decidir(patron: str, titulo: str, filas: list):
     if any(f["inv"] and f["clv"] is not None and float(f["clv"]) < 0 for f in tras) or (st and st[3] <= 0):
         meta_set(clave_estado, "LABORATORIO")
         meta_set(clave_subio, "0")
-        return (f"🔍 <b>{esc(titulo)}</b> vuelve al Laboratorio silencioso: una entrada cerró con CLV negativo o el ROI "
+        return (f"🔍 <b>{esc(titulo)}</b> vuelve a ❄️ Invernal (silencioso): una entrada cerró con CLV negativo o el ROI "
                 f"acumulado dejó de ser positivo; regresa con 3 de 3 cierres con CLV positivo y ROI positivo.")
     return None
 
@@ -7346,7 +7458,7 @@ def _rm360_decidir(patron: str, titulo: str, filas: list):
     if any(f["inv"] and f["resultado"] == "PERDIDA" for f in cerradas[desde:]):
         meta_set(clave_estado, "LABORATORIO")
         meta_set(clave_subio, "0")
-        return (f"🔍 <b>{esc(titulo)}</b> hiberna en el Laboratorio silencioso tras 1 fallo en Cosecha; vuelve sola a 💵 "
+        return (f"🔍 <b>{esc(titulo)}</b> hiberna en ❄️ Invernal (silencioso) tras 1 fallo en Cosecha; vuelve sola a 💵 "
                 f"cuando valide otra vez {RM_TXT}.")
     return None
 
@@ -7507,6 +7619,7 @@ def vida_linea(patron) -> str:
 
 
 def vida_entrada(id_senal, patron, tabla, cuota_txt, ventaja, monto, liga=""):
+    v45_registrar_cosecha(id_senal, tabla, patron, monto)       # V4.5: para el CIERRE DE PARTIDO al instante
     if not (VIDA_ON and vida and patron) or not monto or float(monto) <= 0:
         return
     try:
@@ -7848,6 +7961,8 @@ def registrar_flujo(sport, ev, mkey, fam, o, O, p_est, roi, dp, source, stake_f,
 def filtro_cosecha_underdog(sport, ev, mkey, fam, o, O, p_est, roi, source, edad, q_push, velocidad):
     """Ya graduado, cada entrada del Competidor B respeta una entrada por partido y la biblioteca quirúrgica
     (solo datos duros). Devuelve None si puede invertir, o el motivo por el que se queda midiéndose en silencio."""
+    if SHARPS_DIV_TXT in str(source):
+        return f"{SHARPS_DIV_TXT}: Pinnacle y Circa discrepan (V4.5)"
     rec = EVENT_ALERTS.get(ev["id"]) or {}
     if rec.get("tier_pct_sum", 0.0) > 0 or any(l.get("cosecha") for l in rec.get("lados", [])):
         return "una sola entrada por partido: este partido ya tiene su 💵"
@@ -8146,7 +8261,7 @@ def carriles_reconciliar(pats: dict):
         if en_cosecha and patron not in vivos:
             carriles.alta(patron, titulo, "Regla Maestra 360° / regla de su carril", ok)
         elif not en_cosecha and patron in vivos:
-            carriles.baja(patron, "volvió al Laboratorio silencioso")
+            carriles.baja(patron, "volvió a ❄️ Invernal (silencioso)")
         if en_cosecha:
             desde = int(meta_get(_rm360_claves(patron)[1], "0") or 0) if not patron.startswith("VERT|") else 0
             vivas = [f for f in _rm360_cerradas(fs)[desde:] if f["inv"]]
@@ -8213,10 +8328,10 @@ def enviar_carriles_export() -> int:
 
 def v44_migrate() -> list:
     """Una sola vez, al primer arranque de la V4.4 (decisiones de Sandy, 17 dic):
-    · el Flujo Puro se divide en carriles; el FLUJO general pasa a moneyline y arranca en el Laboratorio
+    · el Flujo Puro se divide en carriles; el FLUJO general pasa a moneyline y arranca en Invernal
       (Totales y Spreads suben por mérito propio con la Regla Maestra 360°);
     · el Over de la Capa E opuesta arranca en 💵 Cosecha con su historia (6-2, CLV de +4.21% a +9.17%) y la
-      Regla Maestra 360° lo protege desde ahí; el Under se calibra en el Laboratorio."""
+      Regla Maestra 360° lo protege desde ahí; el Under se calibra en Invernal."""
     if meta_get("v44_migrado") == "1":
         return []
     avisos = []
@@ -8233,7 +8348,7 @@ def v44_migrate() -> list:
             meta_set("rm_subio_mod|CAPAE_OP_OVER", n_over)
             avisos.append(f"🌾 <b>{esc(MODULOS['CAPAE_OP_OVER'])}</b> arranca en 💵 Cosecha (decisión de Sandy: 6-2 y CLV "
                           f"de +4.21% a +9.17%) · {n_over} cerradas en el disco · la Regla Maestra 360° lo protege.")
-            avisos.append(f"🔍 <b>{esc(MODULOS['CAPAE_OP_UNDER'])}</b> se calibra en el Laboratorio hasta su propio "
+            avisos.append(f"🔍 <b>{esc(MODULOS['CAPAE_OP_UNDER'])}</b> se calibra en Invernal hasta su propio "
                           f"{RM360_N} de {RM360_N}.")
         meta_set("v44_migrado", "1")
     except Exception as e:
@@ -8241,6 +8356,376 @@ def v44_migrate() -> list:
     for a in avisos:
         print(f"[V4.4] {a}")
     return avisos
+
+
+# =====================================================================
+# V4.5 ÉLITE (19 dic 2026) — 🌾 Cosecha validada en disco · ❄️ Invernal · 🔭 Descubridor abierto (ideas de Sandy)
+# Todo aditivo: si descubridor.py no está, el radar sigue con todo lo demás de la V4.5.
+# =====================================================================
+try:
+    import descubridor
+except Exception as _e_desc:
+    descubridor = None
+    print(f"[DESCUBRIDOR] módulo no disponible: {type(_e_desc).__name__}: {_e_desc}")
+
+V45_STATE = {"ultimo_rapido": -1e9}
+V45_TABLAS = ("signals", "sombra", "flujo", "combinadas")
+
+
+def v45_migrate():
+    v36_exec("CREATE TABLE IF NOT EXISTS v45_cosecha (id TEXT, tabla TEXT, patron TEXT, monto REAL, created_utc TEXT, "
+             "PRIMARY KEY (id, tabla))")
+    v36_exec("CREATE TABLE IF NOT EXISTS v45_cierres (id TEXT, tabla TEXT, ts TEXT, PRIMARY KEY (id, tabla))")
+    if meta_get("v45_cierres_inicio") is None:
+        # Solo se reportan los cierres desde el despliegue de la V4.5 (nada de historia vieja de golpe)
+        meta_set("v45_cierres_inicio", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    if descubridor:
+        descubridor.configurar(v36_rows, v36_exec, lambda base: rm360_estado(f"VERT|{base}"), grupo_de, FUENTES,
+                               ETQ_COSECHA, dias=DESC_DIAS, ctx_max=DESC_CTX_MAX, n_confirma=RM360_N,
+                               clv_min=RM360_CLV_MIN)
+        descubridor.migrar()
+
+
+def v45_registrar_cosecha(id_senal, tabla, patron, monto):
+    """Cada 💵 con dinero real queda anotada con su patrón para el CIERRE DE PARTIDO."""
+    if not V45_ON or not id_senal or not monto or float(monto) <= 0:
+        return
+    try:
+        v36_exec("INSERT OR IGNORE INTO v45_cosecha (id, tabla, patron, monto, created_utc) VALUES (?,?,?,?,?)",
+                 (str(id_senal), tabla, patron or "", float(monto), datetime.now(timezone.utc).isoformat(timespec="seconds")))
+    except Exception as e:
+        print(f"[CIERRE V4.5] registro: {type(e).__name__}: {e}")
+
+
+# ---------------- Buzón de La Voz del Radar (lo que de día no va a Telegram) ----------------
+
+def v45_a_voz(texto: str):
+    try:
+        buz = json.loads(meta_get("v45_voz_buzon") or "[]")
+    except Exception:
+        buz = []
+    hora = datetime.now(ET_TZ).strftime("%d/%m %I:%M %p")
+    buz = (buz + [f"{hora} · {texto}"])[-60:]
+    meta_set("v45_voz_buzon", json.dumps(buz, ensure_ascii=False))
+
+
+def v45_voz_pendiente(vaciar: bool = True) -> list:
+    try:
+        buz = json.loads(meta_get("v45_voz_buzon") or "[]")
+    except Exception:
+        buz = []
+    if vaciar and buz:
+        meta_set("v45_voz_buzon", "[]")
+    return buz
+
+
+# ---------------- CIERRE DE PARTIDO al instante ----------------
+
+def v45_cierre_rapido():
+    """Mientras haya 💵 con dinero cuyo partido ya debió terminar, busca el marcador final cada CIERRE_RAPIDO_MIN."""
+    if not (V45_ON and CIERRE_INSTANTE_ON):
+        return
+    if time.monotonic() - V45_STATE["ultimo_rapido"] < CIERRE_RAPIDO_MIN * 60:
+        return
+    limite = (datetime.now(timezone.utc) - timedelta(hours=SETTLE_AFTER_H)).strftime("%Y-%m-%dT%H:%M:%S")
+    hay = False
+    consultas = (("SELECT COUNT(*) AS c FROM signals WHERE etiqueta = ? AND COALESCE(stake_usd, 0) > 0 "
+                  "AND resultado IS NULL AND commence_utc <= ?", (ETQ_COSECHA, limite)),
+                 ("SELECT COUNT(*) AS c FROM sombra WHERE COALESCE(stake_usd, 0) > 0 AND resultado IS NULL "
+                  "AND commence_utc <= ?", (limite,)),
+                 ("SELECT COUNT(*) AS c FROM flujo WHERE COALESCE(stake_usd, 0) > 0 AND resultado IS NULL "
+                  "AND commence_utc <= ?", (limite,)))
+    for sql, prm in consultas:
+        try:
+            if int(v36_rows(sql, prm)[0]["c"] or 0) > 0:
+                hay = True
+                break
+        except Exception:
+            continue
+    if hay:
+        V45_STATE["ultimo_rapido"] = time.monotonic()
+        liquidar_resultados(force=True)
+
+
+def _v45_cerradas_sin_reporte() -> list:
+    inicio = meta_get("v45_cierres_inicio") or ""
+    try:
+        hechos = {(r["id"], r["tabla"]) for r in v36_rows("SELECT id, tabla FROM v45_cierres")}
+    except Exception:
+        hechos = set()
+    sqls = {
+        "signals": ("SELECT sig_id AS id, event_id, juego, deporte, market_fam AS fam, mercado, seleccion, linea, "
+                    "cuota_entrada AS cuota, stake_usd, neto_usd, resultado, marcador, "
+                    "COALESCE(clv_pct, clv_novig_pct) AS clv, tg_msg_id, rh_id, settled_utc FROM signals "
+                    "WHERE etiqueta = ? AND COALESCE(stake_usd, 0) > 0 AND resultado IN ('GANADA','PERDIDA','PUSH') "
+                    "AND COALESCE(settled_utc, '') > ?", (ETQ_COSECHA, inicio)),
+        "sombra": ("SELECT sig AS id, event_id, juego, deporte, fam, mercado, seleccion, linea, cuota, stake_usd, neto_usd, "
+                   "resultado, marcador, clv_pct AS clv, tg_msg_id, NULL AS rh_id, settled_utc FROM sombra "
+                   "WHERE COALESCE(stake_usd, 0) > 0 AND resultado IN ('GANADA','PERDIDA','PUSH') "
+                   "AND COALESCE(settled_utc, '') > ?", (inicio,)),
+        "flujo": ("SELECT sig AS id, event_id, juego, deporte, fam, mercado, seleccion, linea, cuota, stake_usd, neto_usd, "
+                  "resultado, marcador, clv_pct AS clv, tg_msg_id, NULL AS rh_id, settled_utc FROM flujo "
+                  "WHERE COALESCE(stake_usd, 0) > 0 AND resultado IN ('GANADA','PERDIDA','PUSH') "
+                  "AND COALESCE(settled_utc, '') > ?", (inicio,)),
+        "combinadas": ("SELECT id, id AS event_id, detalle AS juego, NULL AS deporte, 'combinada' AS fam, "
+                       "'combinada' AS mercado, tipo AS seleccion, NULL AS linea, cuota, stake_usd, neto_usd, resultado, "
+                       "NULL AS marcador, clv_pct AS clv, tg_msg_id, NULL AS rh_id, settled_utc FROM combinadas "
+                       "WHERE COALESCE(stake_usd, 0) > 0 AND resultado IN ('GANADA','PERDIDA','PUSH') "
+                       "AND COALESCE(settled_utc, '') > ?", (inicio,)),
+    }
+    out = []
+    for tabla, (sql, prm) in sqls.items():
+        try:
+            for r in v36_rows(sql, prm):
+                if (str(r["id"]), tabla) not in hechos:
+                    out.append((tabla, dict(r)))
+        except Exception as e:
+            print(f"[CIERRE V4.5] lectura {tabla}: {type(e).__name__}: {e}")
+    return out
+
+
+def _v45_patron(tabla: str, r: dict) -> str:
+    try:
+        f = v36_rows("SELECT patron FROM v45_cosecha WHERE id = ? AND tabla = ?", (str(r["id"]), tabla))
+        if f and f[0]["patron"]:
+            return f[0]["patron"]
+    except Exception:
+        pass
+    if tabla == "combinadas":
+        return "MOD|COMB_CRUZADA"
+    if tabla == "flujo":
+        return "MOD|FLUJO"
+    g = grupo_de(r.get("deporte") or "", r.get("fam") or "")
+    return f"ESPEJO|{g}" if tabla == "sombra" else f"VERT|{g}"
+
+
+def _v45_estado_patron(patron: str):
+    """(sigue_en_cosecha, título, detalle del carril)."""
+    if patron.startswith("DESC|"):
+        clave = patron.split("|", 1)[1]
+        ok = bool(descubridor and descubridor.en_cosecha(clave))
+        titulo = clave
+        try:
+            f = v36_rows("SELECT titulo, conf_txt FROM desc_patrones WHERE clave = ?", (clave,))
+            if f:
+                titulo = f[0]["titulo"] or clave
+        except Exception:
+            pass
+        return ok, f"🔭 {titulo}", "patrón descubierto por el disco"
+    try:
+        ok = rm360_estado(patron) == "COSECHA"
+        titulo = titulo_patron(patron)
+        filas = _rm360_filas(patron)
+        prom, n = _rm360_clv_racha(_rm360_cerradas(filas))
+        det = (f"CLV de cierre del carril {prom * 100:+.2f}% en sus últimas {n} medidas" if prom is not None
+               else "CLV de cierre del carril en medición")
+        return ok, titulo, det
+    except Exception as e:
+        print(f"[CIERRE V4.5] estado {patron}: {type(e).__name__}: {e}")
+        return True, patron, ""
+
+
+def v45_reportar_cierres() -> int:
+    """Un mensaje por partido, en respuesta a la alerta original: resultado, CLV de cierre, Cosecha o Invernal y la
+    Oportunidad Detectada (360°)."""
+    if not (V45_ON and CIERRE_INSTANTE_ON):
+        return 0
+    filas = _v45_cerradas_sin_reporte()
+    if not filas:
+        return 0
+    por_partido = {}
+    for tabla, r in filas:
+        por_partido.setdefault(r.get("event_id") or r["id"], []).append((tabla, r))
+    ultimo_ts = meta_get("v45_ultimo_cierre_ts") or meta_get("v45_cierres_inicio") or ""
+    oportunidades = descubridor.eventos_desde(ultimo_ts, 4) if descubridor else []
+    enviados = 0
+    for _, grupo in por_partido.items():
+        juego = grupo[0][1].get("juego") or "Combinada"
+        L = [f"🏁 <b>CIERRE DE PARTIDO — {esc(juego)}</b>"]
+        if grupo[0][1].get("marcador"):
+            L.append(f"🧾 Marcador final: <b>{esc(grupo[0][1]['marcador'])}</b>")
+        estados, responder = [], None
+        for tabla, r in grupo:
+            responder = responder or r.get("tg_msg_id")
+            fam = r.get("fam") or ""
+            if r.get("linea") is not None and fam in ("spreads", "totals"):
+                lin = f" {float(r['linea']):g}" if fam == "totals" else f" {float(r['linea']):+g}"
+            else:
+                lin = ""
+            mercado = {"spreads": "SPREAD", "totals": "TOTALS", "h2h": "MONEYLINE"}.get(fam, str(r.get("mercado") or "").upper())
+            try:
+                cuota_txt = dec_a_am(float(r["cuota"]))
+            except Exception:
+                cuota_txt = str(r.get("cuota") or "")
+            stake = float(r.get("stake_usd") or 0)
+            neto = float(r.get("neto_usd") or 0)
+            res = r["resultado"]
+            if res == "GANADA":
+                res_txt = f"✅ <b>GANADA</b> ({neto:+,.2f} USD)"
+            elif res == "PERDIDA":
+                res_txt = f"🔁 <b>DIFERENTE</b> ({neto:+,.2f} USD)"
+            else:
+                res_txt = "↔️ <b>EMPATE</b> (se devuelve la inversión)"
+            clv = r.get("clv")
+            clv_txt = (f"CLV de cierre {float(clv) * 100:+.2f}% " + ("(compraste mejor que el cierre)" if float(clv) > 0
+                                                                       else "(el cierre fue mejor)")
+                       if clv is not None else "CLV de cierre: sin medir")
+            idv = f"ID {id_visible(r['rh_id'])} · " if r.get("rh_id") else ""
+            L.append(f"• {idv}{mercado} · {esc(str(r.get('seleccion') or ''))}{esc(lin)} @ {cuota_txt} · ${stake:,.0f} → {res_txt}")
+            L.append(f"   {clv_txt}")
+            patron = _v45_patron(tabla, r)
+            ok, titulo, det = _v45_estado_patron(patron)
+            estados.append((ok, titulo, det))
+        for ok, titulo, det in dict(((t, (o, t, d)) for o, t, d in estados)).values():
+            if ok:
+                L.append(f"💵 <b>Cosecha Activa:</b> {esc(titulo)} sigue en Cosecha · {esc(det)}")
+            else:
+                L.append(f"❄️ <b>Pase a Invernal:</b> {esc(titulo)} bajó a Invernal hasta que vuelva a reactivar la "
+                         f"cosecha · {esc(det)}")
+        if oportunidades:
+            L.append("🔭 <b>Oportunidad Detectada (360°):</b>")
+            L += [f"   {esc(x)}" for x in oportunidades]
+        else:
+            L.append("🔭 <b>Oportunidad Detectada (360°):</b> el Descubridor sigue leyendo el disco; nada nuevo "
+                     "validado desde el último cierre.")
+        ok_env = bool(send_telegram_id("\n".join(L), reply_to=responder)) or bool(send_telegram_id("\n".join(L)))
+        if ok_env:
+            enviados += 1
+            ahora = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            for tabla, r in grupo:
+                try:
+                    v36_exec("INSERT OR IGNORE INTO v45_cierres (id, tabla, ts) VALUES (?,?,?)", (str(r["id"]), tabla, ahora))
+                except Exception as e:
+                    print(f"[CIERRE V4.5] marca: {type(e).__name__}: {e}")
+            oportunidades = []                     # cada oportunidad se cuenta una sola vez
+    if enviados:
+        meta_set("v45_ultimo_cierre_ts", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    return enviados
+
+
+# ---------------- 🔭 Descubridor 24/7 ----------------
+
+def v45_bucle_descubridor():
+    STOP.wait(120)
+    while not STOP.is_set():
+        try:
+            for c in descubridor.analizar():
+                v45_a_voz(c)
+        except Exception as e:
+            print(f"[DESCUBRIDOR] {type(e).__name__}: {e}")
+        STOP.wait(max(5, DESC_CADA_MIN) * 60)
+
+
+# ---------------- Créditos contra el plan ----------------
+
+def v45_creditos() -> dict:
+    _, gasto, presupuesto = ritmo_creditos()
+    left = STATE.get("credits_left")
+    proy = gasto * 30 if gasto is not None else None
+    return {"hoy": CREDIT_DAY.get("spent", 0), "ultimas_24h": round(gasto) if gasto is not None else None,
+            "proyeccion_30_dias": round(proy) if proy is not None else None, "plan": PLAN_CREDITOS,
+            "pct_del_plan": round(proy / PLAN_CREDITOS * 100, 1) if (proy is not None and PLAN_CREDITOS) else None,
+            "quedan": left}
+
+
+def v45_txt_creditos() -> str:
+    c = v45_creditos()
+    partes = [f"créditos hoy {c['hoy']:,}"]
+    if c["ultimas_24h"] is not None:
+        partes.append(f"últimas 24 h {c['ultimas_24h']:,}")
+        partes.append(f"proyección 30 días {c['proyeccion_30_dias']:,} de {c['plan']:,} ({c['pct_del_plan']:.1f}% del plan)")
+    else:
+        partes.append("proyección: midiendo las primeras 24 h")
+    if c["quedan"] is not None:
+        partes.append(f"quedan {c['quedan']:,}")
+    return " · ".join(partes)
+
+
+# ---------------- La Voz del Radar V4.5 ----------------
+
+def v45_propuestas() -> list:
+    P = []
+    c = v45_creditos()
+    if c["pct_del_plan"] is not None:
+        if c["pct_del_plan"] > 95:
+            P.append(f"Créditos: la proyección llega al {c['pct_del_plan']:.0f}% del plan. Propuesta: subir LIGERA_FACTOR "
+                     f"a {LIGERA_FACTOR + 1:g} para estirar la madrugada sin tocar la ventana de 4 h.")
+        elif c["pct_del_plan"] < 40:
+            P.append(f"Créditos: se usa el {c['pct_del_plan']:.0f}% del plan. Hay espacio para abrir el barrido de "
+                     f"player props (prueba primero con /props).")
+    sd = STATE.get("sharps_divididos", 0)
+    if sd:
+        P.append(f"⚖️ {sd} lecturas con Pinnacle y Circa divididos desde el arranque: quedaron en Invernal y se miden "
+                 f"en el disco.")
+    if descubridor:
+        try:
+            conf = v36_rows("SELECT titulo FROM desc_patrones WHERE fase = 'CONFIRMADO'")
+            for f in conf[:5]:
+                P.append(f"💵 {f['titulo']}: confirmado en partidos nuevos; sus señales llegan como Cosecha.")
+        except Exception:
+            pass
+    br, pico, dd = curva_bankroll()
+    P.append(f"Unidad del día: ${escalera_monto('escudo'):,.0f} → ${escalera_monto('n1'):,.0f} → "
+             f"${escalera_monto('n2'):,.0f} → ${escalera_monto('n3'):,.0f} sobre ${br:,.2f} (sube sola con el bankroll).")
+    return P
+
+
+def v45_voz(momento: str, vaciar: bool = True) -> str:
+    L = [f"🌾 <b>LA VOZ DEL RADAR · V4.5 · {esc(momento)}</b>"]
+    ult = parse_iso(STATE.get("last_scan_utc") or "")
+    hora = ult.astimezone(ET_TZ).strftime("%I:%M %p") if ult else "arrancando"
+    L.append(f"🟢 <b>Motor Real Harvest activo 24/7</b> · último escaneo {hora} ET · {esc(v45_txt_creditos())}")
+    pend = v45_voz_pendiente(vaciar)
+    if pend:
+        L.append("📚 <b>Lo que aprendió el disco</b>")
+        L += [f"• {x}" for x in pend[-25:]]
+    if descubridor:
+        try:
+            L.append("🔭 <b>Anticipación y patrones descubiertos</b> (sin monto hasta confirmar en partidos nuevos)")
+            L += [f"• {esc(x)}" for x in (descubridor.lineas_voz(10) or ["todavía sin patrones"])]
+            ctx = descubridor.resumen_contexto()
+            if ctx:
+                L.append("📅 <b>Contexto ESPN</b> (viene de derrota · back-to-back)")
+                L += [f"• {esc(x)}" for x in ctx]
+        except Exception as e:
+            print(f"[VOZ V4.5] descubridor: {type(e).__name__}: {e}")
+    L.append("📦 Paquete para tu Google Sheet: el CSV llega con el cierre de las 4 AM (/export a cualquier hora).")
+    L.append("🛠️ <b>Propuestas del radar</b>")
+    L += [f"• {esc(x)}" for x in v45_propuestas()]
+    return "\n".join(L)
+
+
+# ---------------- Prueba de player props (1 partido NBA) ----------------
+
+def v45_props_prueba() -> str:
+    sport = "basketball_nba"
+    try:
+        now = datetime.now(timezone.utc)
+        evs = api_get(f"/sports/{sport}/events", {
+            "commenceTimeFrom": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "commenceTimeTo": (now + timedelta(hours=36)).strftime("%Y-%m-%dT%H:%M:%SZ")}, expected_cost=0) or []
+        if not evs:
+            return "🧪 Props: no hay partidos de NBA en las próximas 36 h para la prueba."
+        ev = evs[0]
+        casas = "pinnacle,circasports,hardrockbet,hardrockbet_fl"
+        data = api_get(f"/sports/{sport}/events/{ev['id']}/odds", {
+            "bookmakers": casas, "markets": "player_points,player_rebounds,player_assists",
+            "oddsFormat": "decimal"}, expected_cost=3) or {}
+    except Exception as e:
+        return f"🧪 Props: la prueba no se pudo completar ({type(e).__name__}: {e})."
+    L = [f"🧪 <b>PRUEBA DE PLAYER PROPS</b> · {esc(ev.get('away_team'))} @ {esc(ev.get('home_team'))}",
+         f"• Créditos de esta prueba: {STATE.get('credits_last')}"]
+    vistos = {b.get("key"): b for b in data.get("bookmakers", [])}
+    for k in casas.split(","):
+        b = vistos.get(k)
+        if not b:
+            L.append(f"• {k}: sin props en este partido")
+            continue
+        partes = [f"{m.get('key')} ({len(m.get('outcomes') or [])} líneas)" for m in b.get("markets", [])]
+        L.append(f"• {k}: " + (", ".join(partes) or "sin mercados"))
+    L.append("• Lectura: los props con referencia de Pinnacle o Circa pueden medirse con el mismo estándar de CLV de "
+             "cierre; los que solo trae Hard Rock quedan en Invernal.")
+    return "\n".join(L)
 
 
 def manejar_comando(texto: str):
@@ -8252,6 +8737,8 @@ def manejar_comando(texto: str):
     elif cmd == "/voz":
         liquidar_resultados(force=True)
         enviar_largo(construir_voz())
+        if V45_ON:
+            enviar_largo(v45_voz("al instante", vaciar=False))
     elif cmd == "/aprobar":
         send_telegram("✅ " + aprobar_todo())
     elif cmd == "/rechazar":
@@ -8269,15 +8756,23 @@ def manejar_comando(texto: str):
         enviar_largo(texto_madurez())
     elif cmd == "/promover":
         send_telegram(cambiar_madurez(texto, "COSECHA"))
-    elif cmd == "/laboratorio":
+    elif cmd in ("/laboratorio", "/invernal"):
         send_telegram(cambiar_madurez(texto, "LABORATORIO"))
+    elif cmd == "/anticipacion":           # V4.5
+        enviar_largo("🔭 <b>ANTICIPACIÓN · Descubridor abierto</b> (sin monto hasta confirmar en partidos nuevos)\n"
+                     + "\n".join(f"• {esc(x)}" for x in ((descubridor.lineas_voz(25) if descubridor else [])
+                                                         or ["el Descubridor todavía no tiene patrones"])))
+    elif cmd == "/creditos":               # V4.5
+        send_telegram("📡 " + v45_txt_creditos())
+    elif cmd == "/props":                  # V4.5
+        enviar_largo(v45_props_prueba())
     elif cmd == "/auto":
         send_telegram(cambiar_madurez(texto, "AUTO"))
     elif cmd == "/silencio":
         partes = texto.strip().split()
         if len(partes) > 1 and partes[1].lower() in ("on", "off"):
             meta_set("lab_silencioso", partes[1].lower())
-        send_telegram("🔇 Laboratorio silencioso: <b>" + ("ON" if lab_silencioso() else "OFF") + "</b> · "
+        send_telegram("🔇 Invernal silencioso: <b>" + ("ON" if lab_silencioso() else "OFF") + "</b> · "
                       + ("solo llegan las 💵 Cosecha; el 🔍 se guarda y se mide en el disco." if lab_silencioso()
                          else "llegan 💵 y 🔍.") + "\nCambiar: /silencio on · /silencio off")
     elif cmd == "/balance":
@@ -8312,13 +8807,15 @@ def manejar_comando(texto: str):
                       "/importar — (con el archivo CSV adjunto) cargar tu experiencia previa\n"
                       "/fuentes — estado de las fuentes $0 de la Llave 2 (no gasta The Odds API ni OpenAI)\n"
                       "/carriles — carriles acelerando, en zona de ajuste y permanencia en Telegram\n"
-                      "/madurez — mapa 💵 Cosecha / 🔍 Laboratorio por liga y mercado\n"
+                      "/anticipacion — 🔭 patrones del Descubridor · /creditos — consumo contra el plan de 5M\n"
+                      "/props — qué player props traen Pinnacle, Circa y Hard Rock (prueba de 1 partido NBA)\n"
+                      "/madurez — mapa 💵 Cosecha / ❄️ Invernal por liga y mercado\n"
                       "/promover LIGA MERCADO — pasa una vertical a 💵 · /laboratorio LIGA MERCADO — la pasa a 🔍\n"
                       "/auto LIGA MERCADO — la devuelve al mapa vivo automático\n"
                       "/capae — cómo va la Capa E 360° (lado directo y ángulo opuesto)\n"
                       "/vida — vida de cada patrón en 💵: CLV, M5, entradas, días y giros\n"
                       "/balance — balance integral del ecosistema (el mismo de las 4 AM)\n"
-                      "/silencio on|off — Laboratorio silencioso (solo llega la 💵 Cosecha)\n"
+                      "/silencio on|off — Invernal silencioso (solo llega la 💵 Cosecha)\n"
                       f"/regla — progreso de cada patrón hacia {RM_TXT} (Regla Maestra 360°, incluye 🐺 Competidor B)\n"
                       "/combinadas — récord de las combinadas · /escudo — estado del Escudo de Ganancias")
 
@@ -8342,9 +8839,17 @@ def tareas_fondo():
     except Exception as e:
         print(f"[CAPA A] {type(e).__name__}: {e}")
     try:
+        v45_cierre_rapido()                    # V4.5: con Cosecha pendiente, busca el marcador final cada 15 min
+    except Exception as e:
+        print(f"[CIERRE V4.5] {type(e).__name__}: {e}")
+    try:
         liquidar_resultados()
     except Exception as e:
         print(f"[LIQUIDACIÓN] {type(e).__name__}: {e}")
+    try:
+        v45_reportar_cierres()                 # V4.5: CIERRE DE PARTIDO de cada 💵 apenas se liquida
+    except Exception as e:
+        print(f"[CIERRE V4.5] reporte: {type(e).__name__}: {e}")
     try:
         local = datetime.now(ET_TZ)
         hoy = local.strftime("%Y-%m-%d")
@@ -8357,6 +8862,8 @@ def tareas_fondo():
             generar_propuestas()
             aprendizaje_noche()          # V3.9.8: pisos dinámicos + mapa vivo + Capa E
             enviar_largo(balance_4am())  # V3.9.8 (regla 2): balance integral de la madrugada
+            if V45_ON:
+                enviar_largo(v45_voz("4:00 AM"))   # V4.5: aprendizaje, Anticipación, créditos y propuestas
             if EXPORT_NOCHE:
                 # V3.9.3: el CSV con el CLV llega solo cada noche, después del cierre del día
                 enviar_export("🌙 Cierre del día · CSV con CLV para cargar en Google Sheets")
@@ -8365,6 +8872,8 @@ def tareas_fondo():
             liquidar_resultados(force=True)
             enviar_largo(construir_voz())
             enviar_largo(construir_reporte())
+            if V45_ON:
+                enviar_largo(v45_voz("9:00 AM"))
     except Exception as e:
         print(f"[VOZ/REPORTE] {type(e).__name__}: {e}")
 
@@ -8500,9 +9009,13 @@ def gap_por_cercania(hrs_to_next: float, modo: str) -> int:
     """Segundos hasta el próximo escaneo de un deporte, según cuánto falta para su próximo partido (24/7)."""
     if hrs_to_next <= PRE_PARTIDO_H:
         return GAP_CALIENTE_PICO if modo == "TURBO" else GAP_CALIENTE
-    if hrs_to_next <= GAP_TIBIO_H:
-        return GAP_TIBIO
-    return GAP_LEJOS
+    gap = GAP_TIBIO if hrs_to_next <= GAP_TIBIO_H else GAP_LEJOS
+    if V45_ON:
+        local = datetime.now(ET_TZ)
+        h = local.hour + local.minute / 60.0
+        if LIGERA_INI_ET <= h < LIGERA_FIN_ET:
+            gap = int(gap * LIGERA_FACTOR)         # V4.5: cadencia ligera de madrugada (lo cercano sigue en alta)
+    return gap
 
 
 RITMO_CACHE = {"ts": -1e9, "v": (1.0, None, None)}
@@ -8648,6 +9161,7 @@ def scanner_loop():
         v398_migrate()
         v399_migrate()
         v42_migrate()
+        v45_migrate()                         # V4.5
         v44_avisos = v44_migrate()
         if v44_avisos:
             guardar_aprendizaje_extra(v44_avisos)
@@ -8668,9 +9182,15 @@ def scanner_loop():
         print(f"[REGLA MAESTRA] arranque: {type(e).__name__}: {e}")
     iniciar_capa_b()
     threading.Thread(target=lambda: refrescar_espn(force=True), daemon=True, name="espn").start()
+    if V45_ON and DESC_ON and descubridor:
+        threading.Thread(target=v45_bucle_descubridor, daemon=True, name="descubridor").start()   # V4.5
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
     enviar_largo(   # V4.3.8: el saludo de arranque se divide solo en bloques de hasta 3,800 caracteres
-        f"🚀 <b>Real Harvest Radar V4.4 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🚀 <b>Real Harvest Radar V4.5 ÉLITE</b> activo · 🌾 La voz del radar\n"
+        f"🌾 V4.5: de día solo 💵 Cosecha + CIERRE DE PARTIDO · ❄️ Invernal · 🔭 Descubridor "
+        f"<b>{'ACTIVO' if (DESC_ON and descubridor) else 'NO DISPONIBLE'}</b> · Pinnacle + Circa · doble de-vig · "
+        f"unidad <b>${escalera_monto('escudo'):,.0f} → ${escalera_monto('n1'):,.0f} → ${escalera_monto('n2'):,.0f} → "
+        f"${escalera_monto('n3'):,.0f}</b> · capital real desde {CAPITAL_REAL_DESDE or 'el inicio del disco'}\n"
         f"🛤️ Carriles propios: Capa E opuesta Over ({modulo_estado('CAPAE_OP_OVER')}) · Under "
         f"({modulo_estado('CAPAE_OP_UNDER')}) · Flujo Totales ({modulo_estado('FLUJO_TOTALS')}) · Flujo Spreads "
         f"({modulo_estado('FLUJO_SPREADS')}) · 📚 Bloque NO por muestra ({modulo_estado('BIBNO')}) · 🎯 Combinadas por CLV "
@@ -8708,9 +9228,9 @@ def scanner_loop():
         f"(baja confirmada que el mercado no refleja, línea desfasada o rota, cuota vieja) · Capa A y factores generales = "
         f"contexto en la Capa D\n"
         f"🐺 Competidor B (underdogs {dec_a_am(DOG_CUOTA_MIN)} a {dec_a_am(DOG_CUOTA_MAX)} · ROI {DOG_ROI_MIN:.1%}+): "
-        f"<b>{'ON' if DOG_ON else 'OFF'}</b> ({modulo_estado('DOG')}) · laboratorio silencioso en /var/data/v2 · sube con "
+        f"<b>{'ON' if DOG_ON else 'OFF'}</b> ({modulo_estado('DOG')}) · invernal silencioso en /var/data/v2 · sube con "
         f"{RM_TXT} · entra en Escudo · hiberna con 1 fallo\n"
-        f"🔇 Laboratorio silencioso: <b>{'ON' if lab_silencioso() else 'OFF'}</b> · a Telegram llega la 💵 Cosecha; el 🔍 se mide en "
+        f"🔇 Invernal silencioso: <b>{'ON' if lab_silencioso() else 'OFF'}</b> · a Telegram llega la 💵 Cosecha; el 🔍 se mide en "
         f"/var/data/v2 y se gradúa solo · 🌙 balance integral a las {CIERRE_HOUR_ET}:00 AM · /balance /silencio\n"
         f"🧾 Alertas: <b>texto normal</b> en orden 1-10 (nivel · estado · hora · partido · mercado · monto · ejecución · técnico · Llave 2 · insignias)\n"
         f"🧩 fuentes.py: <b>{'ON' if FUENTES is not None else 'OFF'}</b> · la Llave 2 recibe datos directos y busca solo lo que falta · sin datos → SIN COBERTURA\n"
@@ -8771,7 +9291,12 @@ class HealthHandler(BaseHTTPRequestHandler):
             return
         if path == "/stats":
             healthy, _, _ = self._health_status()
-            self._send_json(200 if healthy else 503, get_clv_stats_summary())
+            datos = get_clv_stats_summary()
+            try:
+                datos["creditos_v45"] = v45_creditos()           # V4.5: proyección contra el plan de 5M
+            except Exception:
+                pass
+            self._send_json(200 if healthy else 503, datos)
             return
         self.send_error(404)
 
