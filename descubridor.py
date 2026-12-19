@@ -1,0 +1,408 @@
+"""
+descubridor.py · Real Harvest Radar V4.5 ÉLITE (19 dic 2026) — módulo aparte, 100% aditivo.
+Idea de Sandy: que el disco (/var/data/v2) se recorra solo, 24/7, buscando CUALQUIER patrón que demuestre
+cosecha real con CLV de cierre positivo, además del 3 de 3 de la Regla Maestra 360°.
+
+Cómo piensa:
+  1) Toma las señales ya cerradas y con CLV medido al cierre que pasaron todos los filtros de la Cosecha
+     (las 💵 y las que solo frenó la vertical en Invernal). Un partido sin CLV se ignora, igual que en la
+     Regla Maestra 360°.
+  2) A cada señal le pone sus rasgos: liga|mercado, lado (Over/Under, favorito/underdog), banda de cuota,
+     franja horaria, fin de semana, y el contexto de ESPN a $0 (viene de derrota, back-to-back, rival en
+     back-to-back).
+  3) Busca proporciones ganadoras en cada combinación: 3 de 3, 5 de 7, 4 de 6 y 2 de 2, siempre con el CLV
+     de cierre a favor.
+  4) Un patrón nuevo entra en 🔭 ANTICIPACIÓN (sin monto). Solo pasa a 💵 COSECHA cuando se confirma en
+     partidos NUEVOS (posteriores al descubrimiento): 3 de 3 ganados con CLV de cierre promedio ≥ 0.0%.
+     Así el patrón demuestra que es real y no casualidad.
+  5) En Cosecha, 1 fallo → ❄️ INVERNAL. Desde Invernal solo vuelve a descubrirse con datos posteriores al fallo.
+
+Archivos: tablas desc_patrones, desc_eventos y desc_contexto dentro de la misma base SQLite del radar.
+Si este archivo no está junto a main.py, el radar sigue igual que la V4.4.
+"""
+from __future__ import annotations
+
+import threading
+from datetime import datetime, timedelta, timezone
+
+try:
+    from zoneinfo import ZoneInfo
+    ET = ZoneInfo("America/New_York")
+except Exception:  # pragma: no cover
+    ET = timezone(timedelta(hours=-5))
+
+CFG = {
+    "rows": None, "exec": None, "estado_vertical": None, "grupo": None, "fuentes": None,
+    "etq_cosecha": "", "dias": 45, "ctx_max": 60, "n_confirma": 3, "clv_min": 0.0,
+}
+LOCK = threading.Lock()
+FAMS = ("h2h", "spreads", "totals")
+FASES_TXT = {"ANTICIPACION": "🔭 Anticipación", "CONFIRMADO": "💵 Cosecha", "INVERNAL": "❄️ Invernal"}
+DIM_TXT = {"lado": "lado", "banda": "cuota", "franja": "franja", "finde": "día", "pd": "contexto",
+           "b2b": "descanso", "rb2b": "rival"}
+DIMS_CTX = ("pd", "b2b", "rb2b")
+
+
+def configurar(rows_fn, exec_fn, estado_vertical_fn, grupo_fn, fuentes_mod, etq_cosecha: str,
+               dias: int = 45, ctx_max: int = 60, n_confirma: int = 3, clv_min: float = 0.0):
+    CFG.update(rows=rows_fn, exec=exec_fn, estado_vertical=estado_vertical_fn, grupo=grupo_fn,
+               fuentes=fuentes_mod, etq_cosecha=etq_cosecha, dias=dias, ctx_max=ctx_max,
+               n_confirma=n_confirma, clv_min=clv_min)
+
+
+def migrar():
+    ex = CFG["exec"]
+    ex("""CREATE TABLE IF NOT EXISTS desc_patrones (
+        clave TEXT PRIMARY KEY, base TEXT, titulo TEXT, fase TEXT, regla TEXT, descubierto_utc TEXT,
+        actualizado_utc TEXT, cosecha_desde_utc TEXT, fallo_utc TEXT, base_txt TEXT, conf_txt TEXT)""")
+    ex("""CREATE TABLE IF NOT EXISTS desc_eventos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, clave TEXT, fase TEXT, texto TEXT)""")
+    ex("""CREATE TABLE IF NOT EXISTS desc_contexto (
+        sig TEXT PRIMARY KEY, ok INTEGER, sel_pd INTEGER, sel_b2b INTEGER, rival_b2b INTEGER,
+        alguno_b2b INTEGER, ts TEXT)""")
+
+
+def _ahora() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _dt(iso: str):
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+# ───────────────────────────── Rasgos de cada señal ─────────────────────────────
+def _lado(fam: str, sel: str, linea, cuota: float) -> str:
+    if fam == "totals":
+        return "OVER" if str(sel).lower().startswith("over") else "UNDER"
+    if fam == "spreads":
+        try:
+            pt = float(linea)
+        except (TypeError, ValueError):
+            return "PK"
+        return "FAV" if pt < 0 else ("DOG" if pt > 0 else "PK")
+    return "FAV" if cuota < 2.0 else "DOG"
+
+
+def _banda(cuota: float) -> str:
+    if cuota < 1.77:
+        return "-130 o más cargada"
+    if cuota < 1.96:
+        return "-129 a -105"
+    if cuota < 2.21:
+        return "-104 a +120"
+    if cuota < 3.01:
+        return "+121 a +200"
+    return "+201 o más"
+
+
+def rasgos(sport: str, fam: str, sel: str, linea, cuota: float, commence_iso: str, ctx: dict | None) -> dict:
+    d = _dt(commence_iso)
+    loc = d.astimezone(ET) if d else None
+    r = {
+        "lado": _lado(fam, sel, linea, cuota),
+        "banda": _banda(cuota),
+        "franja": ("de noche" if loc and loc.hour >= 17 else "de día") if loc else "sin hora",
+        "finde": ("fin de semana" if loc and loc.weekday() >= 5 else "entre semana") if loc else "sin día",
+    }
+    if ctx and ctx.get("ok"):
+        if fam == "totals":
+            r["b2b"] = "algún equipo en back-to-back" if ctx.get("alguno_b2b") else "sin back-to-back"
+        else:
+            r["pd"] = "viene de derrota" if ctx.get("sel_pd") else "viene de victoria"
+            r["b2b"] = "en back-to-back" if ctx.get("sel_b2b") else "con descanso"
+            r["rb2b"] = "rival en back-to-back" if ctx.get("rival_b2b") else "rival con descanso"
+    return r
+
+
+def _claves(base: str, r: dict) -> list:
+    """Combinaciones de rasgos que forman un patrón: base + 1 rasgo, y base + lado + 1 rasgo."""
+    dims = [k for k in ("lado", "banda", "franja", "finde", "pd", "b2b", "rb2b") if k in r]
+    out = [(f"{base} · {k}={r[k]}", {k: r[k]}) for k in dims]
+    for k in dims:
+        if k != "lado":
+            out.append((f"{base} · lado={r['lado']} · {k}={r[k]}", {"lado": r["lado"], k: r[k]}))
+    return out
+
+
+def _titulo(base: str, dims: dict) -> str:
+    liga, _, mer = base.partition("|")
+    partes = [f"{liga} {mer}"]
+    for k, v in dims.items():
+        partes.append({"OVER": "Over", "UNDER": "Under", "FAV": "favorito", "DOG": "underdog", "PK": "pick'em"}.get(v, v)
+                      if k == "lado" else (f"cuota {v}" if k == "banda" else v))
+    return " · ".join(partes)
+
+
+# ───────────────────────────── Contexto ESPN ($0) ─────────────────────────────
+def contexto_partido(sport: str, juego: str, sel: str, fam: str, commence_iso: str) -> dict:
+    """Viene de derrota / back-to-back del equipo elegido y de su rival (fuentes.py, caché en disco)."""
+    fu = CFG["fuentes"]
+    out = {"ok": 0}
+    if not fu or " @ " not in str(juego):
+        return out
+    away, home = str(juego).split(" @ ", 1)
+    try:
+        c = fu.contexto_partido(sport, home, away, commence_iso)
+    except Exception as e:
+        print(f"[DESCUBRIDOR] contexto: {type(e).__name__}: {e}")
+        c = None
+    if not c:
+        return out
+    h, a = c.get("home") or {}, c.get("away") or {}
+    if fam == "totals":
+        elegido, rival = {}, {}
+    elif fu._parecido(sel, home) >= fu._parecido(sel, away):
+        elegido, rival = h, a
+    else:
+        elegido, rival = a, h
+    return {"ok": 1, "sel_pd": int(bool(elegido.get("post_derrota"))), "sel_b2b": int(bool(elegido.get("b2b"))),
+            "rival_b2b": int(bool(rival.get("b2b"))), "alguno_b2b": int(bool(h.get("b2b") or a.get("b2b")))}
+
+
+def _llenar_contexto(filas: list):
+    """Completa el contexto ESPN de las señales que todavía no lo tienen (las más recientes primero)."""
+    rows, ex = CFG["rows"], CFG["exec"]
+    try:
+        hechos = {r["sig"] for r in rows("SELECT sig FROM desc_contexto")}
+    except Exception:
+        hechos = set()
+    faltan = [f for f in filas if f["sig_id"] not in hechos][-CFG["ctx_max"]:]
+    for f in reversed(faltan):
+        c = contexto_partido(f["deporte"], f["juego"], f["seleccion"], f["market_fam"], f["commence_utc"])
+        try:
+            ex("INSERT OR REPLACE INTO desc_contexto (sig, ok, sel_pd, sel_b2b, rival_b2b, alguno_b2b, ts) "
+               "VALUES (?,?,?,?,?,?,?)", (f["sig_id"], c.get("ok", 0), c.get("sel_pd"), c.get("sel_b2b"),
+                                          c.get("rival_b2b"), c.get("alguno_b2b"), _ahora()))
+        except Exception as e:
+            print(f"[DESCUBRIDOR] guardar contexto: {type(e).__name__}: {e}")
+
+
+def _contextos() -> dict:
+    try:
+        return {r["sig"]: dict(r) for r in CFG["rows"]("SELECT * FROM desc_contexto")}
+    except Exception:
+        return {}
+
+
+# ───────────────────────────── Lectura del disco ─────────────────────────────
+def _filas_limpias() -> list:
+    """Señales cerradas de los últimos N días que pasaron todos los filtros de la Cosecha
+    (💵, o 🔍/❄️ frenadas solo por la vertical)."""
+    desde = (datetime.now(timezone.utc) - timedelta(days=CFG["dias"])).isoformat(timespec="seconds")
+    try:
+        return [dict(r) for r in CFG["rows"](
+            "SELECT sig_id, deporte, juego, market_fam, mercado, seleccion, linea, cuota_entrada, commence_utc, "
+            "resultado, COALESCE(clv_pct, clv_novig_pct) AS clv, etiqueta, COALESCE(stake_usd, 0) AS stake "
+            "FROM signals WHERE commence_utc >= ? AND resultado IN ('GANADA','PERDIDA','PUSH') "
+            "AND market_fam IN ('h2h','spreads','totals') AND mercado IN ('h2h','spreads','totals') "
+            "AND (etiqueta = ? OR COALESCE(motivo_observacion, '') LIKE 'vertical %') "
+            "ORDER BY commence_utc", (desde, CFG["etq_cosecha"]))]
+    except Exception as e:
+        print(f"[DESCUBRIDOR] lectura: {type(e).__name__}: {e}")
+        return []
+
+
+def _medidas(fs: list) -> list:
+    return [f for f in fs if f["resultado"] in ("GANADA", "PERDIDA") and f["clv"] is not None]
+
+
+def _roi(fs: list) -> float:
+    if not fs:
+        return 0.0
+    tot = 0.0
+    for f in fs:
+        tot += (float(f["cuota_entrada"]) - 1.0) if f["resultado"] == "GANADA" else -1.0
+    return tot / len(fs)
+
+
+def _regla(med: list):
+    """Proporción ganadora al final de la serie (del más fuerte al más leve), con CLV de cierre a favor."""
+    def prom(xs):
+        return sum(float(x["clv"]) for x in xs) / len(xs)
+    g = lambda xs: sum(1 for x in xs if x["resultado"] == "GANADA")
+    if len(med) >= 3 and g(med[-3:]) == 3 and prom(med[-3:]) >= CFG["clv_min"]:
+        return "3 de 3", med[-3:]
+    if len(med) >= 7 and g(med[-7:]) >= 5 and prom(med[-7:]) > 0 and _roi(med[-7:]) > 0:
+        return "5 de 7", med[-7:]
+    if len(med) >= 6 and g(med[-6:]) >= 4 and prom(med[-6:]) > 0 and _roi(med[-6:]) > 0:
+        return "4 de 6", med[-6:]
+    if len(med) >= 2 and g(med[-2:]) == 2 and all(float(x["clv"]) > 0 for x in med[-2:]):
+        return "2 de 2", med[-2:]
+    return None, []
+
+
+def _txt_serie(xs: list) -> str:
+    clv = sum(float(x["clv"]) for x in xs) / len(xs) if xs else 0.0
+    g = sum(1 for x in xs if x["resultado"] == "GANADA")
+    return f"{g}-{len(xs) - g} · CLV de cierre promedio {clv * 100:+.2f}% · ROI {_roi(xs):+.1%} por entrada"
+
+
+# ───────────────────────────── Motor ─────────────────────────────
+def analizar() -> list:
+    """Recorre el disco, descubre, confirma o manda a Invernal. Devuelve los cambios (texto) para la Voz."""
+    if not LOCK.acquire(blocking=False):
+        return []
+    try:
+        filas = _filas_limpias()
+        if not filas:
+            return []
+        _llenar_contexto(filas)
+        ctx = _contextos()
+        cubos, titulos = {}, {}
+        for f in filas:
+            base = CFG["grupo"](f["deporte"], f["market_fam"])
+            r = rasgos(f["deporte"], f["market_fam"], f["seleccion"], f["linea"], float(f["cuota_entrada"]),
+                       f["commence_utc"], ctx.get(f["sig_id"]))
+            for clave, dims in _claves(base, r):
+                cubos.setdefault(clave, (base, []))[1].append(f)
+                titulos[clave] = _titulo(base, dims)
+        try:
+            previos = {r["clave"]: dict(r) for r in CFG["rows"]("SELECT * FROM desc_patrones")}
+        except Exception:
+            previos = {}
+        cambios, ahora = [], _ahora()
+        for clave, (base, fs) in cubos.items():
+            p = previos.get(clave)
+            fase = p["fase"] if p else None
+            med = _medidas(fs)
+            if fase == "ANTICIPACION":
+                nuevas = [x for x in med if x["commence_utc"] > p["descubierto_utc"]]
+                if any(x["resultado"] == "PERDIDA" for x in nuevas):
+                    cambios.append(_mover(clave, "INVERNAL", ahora, f"la confirmación en partidos nuevos tuvo un "
+                                          f"resultado diferente ({_txt_serie(nuevas)})", fallo=True))
+                elif len(nuevas) >= CFG["n_confirma"]:
+                    prom = sum(float(x["clv"]) for x in nuevas) / len(nuevas)
+                    if prom >= CFG["clv_min"]:
+                        cambios.append(_mover(clave, "CONFIRMADO", ahora,
+                                              f"confirmado en {len(nuevas)} partidos nuevos: {_txt_serie(nuevas)}",
+                                              cosecha=True))
+                continue
+            if fase == "CONFIRMADO":
+                nuevas = [x for x in med if x["commence_utc"] > (p["cosecha_desde_utc"] or ahora)]
+                if any(x["resultado"] == "PERDIDA" for x in nuevas):
+                    cambios.append(_mover(clave, "INVERNAL", ahora, "1 resultado diferente en Cosecha: baja a Invernal "
+                                          "hasta que vuelva a reactivar la cosecha", fallo=True))
+                continue
+            # Sin fase o en Invernal: se busca un descubrimiento (en Invernal, solo con datos posteriores al fallo)
+            if fase == "INVERNAL" and p.get("fallo_utc"):
+                med = [x for x in med if x["commence_utc"] > p["fallo_utc"]]
+            try:
+                if CFG["estado_vertical"] and CFG["estado_vertical"](base) == "COSECHA":
+                    continue          # la vertical completa ya cosecha con la Regla Maestra 360°
+            except Exception:
+                pass
+            regla, serie = _regla(med)
+            if not regla:
+                continue
+            ult = max(x["commence_utc"] for x in serie)
+            CFG["exec"]("INSERT OR REPLACE INTO desc_patrones (clave, base, titulo, fase, regla, descubierto_utc, "
+                        "actualizado_utc, cosecha_desde_utc, fallo_utc, base_txt, conf_txt) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (clave, base, titulos.get(clave, clave), "ANTICIPACION", regla, ult, ahora, None,
+                         (p or {}).get("fallo_utc"), _txt_serie(serie), ""))
+            txt = (f"🔭 {titulos.get(clave, clave)} · {regla} ({_txt_serie(serie)}) · entra en Anticipación sin monto; "
+                   f"pasa a 💵 con {CFG['n_confirma']} de {CFG['n_confirma']} ganados en partidos nuevos con CLV ≥ "
+                   f"{CFG['clv_min'] * 100:.1f}%")
+            CFG["exec"]("INSERT INTO desc_eventos (ts, clave, fase, texto) VALUES (?,?,?,?)",
+                        (ahora, clave, "ANTICIPACION", txt))
+            cambios.append(txt)
+        return [c for c in cambios if c]
+    finally:
+        LOCK.release()
+
+
+def _mover(clave: str, fase: str, ahora: str, motivo: str, cosecha: bool = False, fallo: bool = False) -> str:
+    rows, ex = CFG["rows"], CFG["exec"]
+    try:
+        p = dict(rows("SELECT * FROM desc_patrones WHERE clave = ?", (clave,))[0])
+    except Exception:
+        return ""
+    ex("UPDATE desc_patrones SET fase = ?, actualizado_utc = ?, cosecha_desde_utc = ?, fallo_utc = ?, conf_txt = ? "
+       "WHERE clave = ?", (fase, ahora, ahora if cosecha else p.get("cosecha_desde_utc"),
+                           ahora if fallo else p.get("fallo_utc"), motivo, clave))
+    if fase == "CONFIRMADO":
+        txt = f"💵 {p.get('titulo') or clave} pasa a Cosecha · {motivo}"
+    else:
+        txt = f"❄️ {p.get('titulo') or clave} pasa a Invernal · {motivo}"
+    ex("INSERT INTO desc_eventos (ts, clave, fase, texto) VALUES (?,?,?,?)", (ahora, clave, fase, txt))
+    return txt
+
+
+# ───────────────────────────── Consultas del radar ─────────────────────────────
+def coincide(sport: str, fam: str, sel: str, linea, cuota: float, juego: str, commence_iso: str):
+    """Si esta señal encaja en un patrón 💵 confirmado, devuelve (clave, título); si no, None."""
+    if fam not in FAMS:
+        return None
+    base = CFG["grupo"](sport, fam)
+    try:
+        conf = [dict(r) for r in CFG["rows"]("SELECT clave, titulo FROM desc_patrones WHERE base = ? AND fase = "
+                                             "'CONFIRMADO' ORDER BY cosecha_desde_utc", (base,))]
+    except Exception:
+        return None
+    if not conf:
+        return None
+    pide_ctx = any(f"{d}=" in c["clave"] for c in conf for d in DIMS_CTX)
+    ctx = contexto_partido(sport, juego, sel, fam, commence_iso) if pide_ctx else None
+    r = rasgos(sport, fam, sel, linea, cuota, commence_iso, ctx)
+    mias = {clave for clave, _ in _claves(base, r)}
+    for c in conf:
+        if c["clave"] in mias:
+            return c["clave"], c["titulo"]
+    return None
+
+
+def en_cosecha(clave: str) -> bool:
+    try:
+        r = CFG["rows"]("SELECT fase FROM desc_patrones WHERE clave = ?", (clave,))
+        return bool(r) and r[0]["fase"] == "CONFIRMADO"
+    except Exception:
+        return False
+
+
+def eventos_desde(ts: str, maximo: int = 5) -> list:
+    try:
+        return [r["texto"] for r in CFG["rows"]("SELECT texto FROM desc_eventos WHERE ts > ? ORDER BY id DESC LIMIT ?",
+                                                (ts or "", maximo))]
+    except Exception:
+        return []
+
+
+def lineas_voz(maximo: int = 10) -> list:
+    """🔭 Anticipación y 💵 patrones confirmados, para La Voz del Radar."""
+    try:
+        filas = [dict(r) for r in CFG["rows"]("SELECT * FROM desc_patrones WHERE fase IN ('ANTICIPACION','CONFIRMADO') "
+                                              "ORDER BY fase DESC, actualizado_utc DESC")]
+        n_inv = CFG["rows"]("SELECT COUNT(*) AS c FROM desc_patrones WHERE fase = 'INVERNAL'")[0]["c"]
+    except Exception:
+        return []
+    out = []
+    for f in filas[:maximo]:
+        if f["fase"] == "CONFIRMADO":
+            out.append(f"💵 {f['titulo']} · confirmado en partidos nuevos ({f['conf_txt']})")
+        else:
+            out.append(f"🔭 {f['titulo']} · {f['regla']} ({f['base_txt']}) · esperando confirmación en partidos nuevos")
+    if len(filas) > maximo:
+        out.append(f"… y {len(filas) - maximo} patrones más en vigilancia")
+    out.append(f"❄️ En Invernal: {n_inv} patrones (vuelven solo con datos nuevos)")
+    return out
+
+
+def resumen_contexto() -> list:
+    """Rendimiento de los rasgos de ESPN (viene de derrota / back-to-back) sobre todo lo medido."""
+    filas = _medidas(_filas_limpias())
+    ctx = _contextos()
+    grupos = {}
+    for f in filas:
+        c = ctx.get(f["sig_id"])
+        if not c or not c.get("ok") or f["market_fam"] == "totals":
+            continue
+        for nombre, val in (("viene de derrota", c.get("sel_pd")), ("en back-to-back", c.get("sel_b2b")),
+                            ("rival en back-to-back", c.get("rival_b2b"))):
+            if val:
+                grupos.setdefault(nombre, []).append(f)
+    out = []
+    for nombre, fs in grupos.items():
+        out.append(f"{nombre}: {len(fs)} medidas · {_txt_serie(fs)}")
+    return out
