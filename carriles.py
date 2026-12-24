@@ -1,4 +1,10 @@
 """
+carriles.py · Real Harvest Radar V4.5.3 ÉLITE (23 dic 2026) — el marcador final manda (norte de Sandy).
+V4.5.3: cada carril y cada sub-patrón guarda su resultado con dinero real: ganadas, diferentes, acierto, lo que pedía la
+cuota y neto en USD. La entrada que cierra el tramo también queda contada. Este archivo anota; la decisión se toma en un
+solo lugar (renta_estados, dentro del cierre unificado de main.py) y aquí llega ya tomada, igual que a vida_patrones.py.
+Los tramos anteriores se conservan; las columnas nuevas quedan vacías en ellos.
+
 carriles.py · Real Harvest Radar V4.4 ÉLITE (17 dic 2026) — módulo aparte, 100% aditivo.
 Idea de Sandy: que el disco registre solo cuánto tiempo se sostiene cada carril (patrón) operando en Telegram como
 Inversión Validada y cuál es su rendimiento activo, y que marque las rachas de ⚡ Doble Alineación
@@ -18,12 +24,14 @@ import os
 import threading
 from datetime import datetime, timezone
 
+VERSION = "4.5.3"
 RUTAS = {"dir": ".", "estado": "carriles_estado.json", "csv": "carriles.csv", "doble": "doble_alineacion.csv"}
 _LOCK = threading.Lock()
 
 COLUMNAS = ["codigo_patron", "titulo", "estado", "fecha_alta", "fecha_baja", "horas_activo", "dias_activo",
             "motivo_alta", "motivo_baja", "entradas", "ganadas", "diferentes", "roi_por_entrada", "clv_medio",
-            "clv_entrada_medio", "doble_alineacion_al_subir", "tramo"]
+            "clv_entrada_medio", "doble_alineacion_al_subir", "tramo",
+            "acierto", "acierto_que_pide_la_cuota", "invertido_usd", "neto_usd", "motor_al_subir"]
 COLUMNAS_DOBLE = ["fecha", "codigo_patron", "titulo", "clv_entrada_1", "clv_entrada_2", "clv_entrada_3",
                   "clv_cierre_1", "clv_cierre_2", "clv_cierre_3", "clv_cierre_promedio", "estado_carril"]
 
@@ -71,6 +79,14 @@ def _pct(x) -> str:
     return "" if x is None else f"{float(x) * 100:+.2f}%"
 
 
+def _pos(x) -> str:
+    return "" if x is None else f"{float(x) * 100:.1f}%"
+
+
+def _usd(x, signo: bool = False) -> str:
+    return "" if x is None else (f"{float(x):+.2f}" if signo else f"{float(x):.2f}")
+
+
 def _escribir_csv(d: dict):
     ahora = _ahora()
     filas = []
@@ -83,7 +99,8 @@ def _escribir_csv(d: dict):
                           f"{h:.1f}", f"{h / 24:.2f}", t.get("motivo_alta", ""), t.get("motivo_baja", ""),
                           t.get("entradas", 0), t.get("ganadas", 0), t.get("diferentes", 0), _pct(t.get("roi")),
                           _pct(t.get("clv")), _pct(t.get("clv_entrada")), "SÍ" if t.get("doble_al_subir") else "NO",
-                          t.get("n", 1)])
+                          t.get("n", 1), _pos(t["ganadas"] / t["entradas"]) if t.get("entradas") else "",
+                          _pos(t.get("pedido")), _usd(t.get("invertido")), _usd(t.get("neto_usd"), True), t.get("motor", "")])
     filas.sort(key=lambda r: r[3])
     tmp = RUTAS["csv"] + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="") as f:
@@ -99,7 +116,7 @@ def activos() -> list:
     return [p for p, c in d.items() if c.get("tramos") and not c["tramos"][-1].get("baja")]
 
 
-def alta(patron: str, titulo: str, motivo: str = "", doble: bool = False):
+def alta(patron: str, titulo: str, motivo: str = "", doble: bool = False, motor: str = ""):
     """El carril entra a Telegram como Inversión Validada: abre un tramo nuevo."""
     with _LOCK:
         d = _leer()
@@ -107,9 +124,9 @@ def alta(patron: str, titulo: str, motivo: str = "", doble: bool = False):
         c["titulo"] = titulo
         if c["tramos"] and not c["tramos"][-1].get("baja"):
             return
-        c["tramos"].append({"alta": _iso(_ahora()), "motivo_alta": motivo[:200], "doble_al_subir": bool(doble),
+        c["tramos"].append({"alta": _iso(_ahora()), "motivo_alta": motivo[:300], "doble_al_subir": bool(doble),
                             "entradas": 0, "ganadas": 0, "diferentes": 0, "roi": None, "clv": None,
-                            "clv_entrada": None, "n": len(c["tramos"]) + 1})
+                            "clv_entrada": None, "n": len(c["tramos"]) + 1, "motor": motor})
         _guardar(d)
         _escribir_csv(d)
 
@@ -122,12 +139,20 @@ def baja(patron: str, motivo: str = ""):
         if not c or not c.get("tramos") or c["tramos"][-1].get("baja"):
             return
         c["tramos"][-1]["baja"] = _iso(_ahora())
-        c["tramos"][-1]["motivo_baja"] = motivo[:200]
+        c["tramos"][-1]["motivo_baja"] = motivo[:300]
         _guardar(d)
         _escribir_csv(d)
 
 
-def actualizar(patron: str, entradas: int, ganadas: int, diferentes: int, roi, clv, clv_entrada):
+def desde(patron: str):
+    """Fecha (UTC) en que abrió el tramo actual, o None si el carril no está en Telegram."""
+    with _LOCK:
+        c = _leer().get(patron)
+    return c["tramos"][-1]["alta"] if c and c.get("tramos") and not c["tramos"][-1].get("baja") else None
+
+
+def actualizar(patron: str, entradas: int, ganadas: int, diferentes: int, roi, clv, clv_entrada,
+               neto_usd=None, invertido=None, pedido=None):
     """Rendimiento activo del tramo abierto (entradas con dinero real desde que subió)."""
     with _LOCK:
         d = _leer()
@@ -136,7 +161,8 @@ def actualizar(patron: str, entradas: int, ganadas: int, diferentes: int, roi, c
             return
         t = c["tramos"][-1]
         nuevo = {"entradas": int(entradas), "ganadas": int(ganadas), "diferentes": int(diferentes),
-                 "roi": roi, "clv": clv, "clv_entrada": clv_entrada}
+                 "roi": roi, "clv": clv, "clv_entrada": clv_entrada,
+                 "neto_usd": neto_usd, "invertido": invertido, "pedido": pedido}
         if all(t.get(k) == v for k, v in nuevo.items()):
             return
         t.update(nuevo)
@@ -182,11 +208,14 @@ def lineas_permanencia(titulo_de=None) -> list:
         rend = (f"{t.get('ganadas', 0)} GANADA · {t.get('diferentes', 0)} DIFERENTE en {t.get('entradas', 0)}"
                 if t.get("entradas") else "sin entradas cerradas todavía")
         extra = ""
+        if t.get("neto_usd") is not None and t.get("entradas"):
+            extra += f" · neto {float(t['neto_usd']):+,.2f} USD"
         if t.get("roi") is not None:
             extra += f" · {float(t['roi']):+.1%} por entrada"
         if t.get("clv") is not None:
             extra += f" · CLV {float(t['clv']) * 100:+.2f}%"
-        L.append(f"{titulo} · en Telegram hace {tiempo} (tramo {t.get('n', 1)}) · {rend}{extra}")
+        L.append(f"{titulo} · en Telegram hace {tiempo} (tramo {t.get('n', 1)}) · {rend}{extra}"
+                 + (f" · abrió por {t['motor']}" if t.get("motor") else ""))
     return L
 
 
