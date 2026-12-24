@@ -1,6 +1,6 @@
-# vida_patrones.py · Real Harvest · Capa de Vida y Régimen de Patrones · V4.5.3 (23 dic 2026)
-# V4.5.3 (norte de Sandy: la cuota que termina ganadora en el marcador final):
-#  · V4.5.3: cada entrada guarda el motor que la abrió (3 de 3 · 360°, detección temprana o muestra).
+# vida_patrones.py · Real Harvest · Capa de Vida y Régimen de Patrones · V4.5.5 (23 dic 2026)
+# V4.5.5 (norte de Sandy: la cuota que termina ganadora en el marcador final):
+#  · V4.5.5: cada entrada guarda el motor que la abrió (3 de 3 · 360°, detección temprana o muestra).
 #  · La vida se sigue por carril 360° o por sub-patrón. Termina cuando su resultado deja de cumplir (neto en USD y acierto), no por el CLV.
 #  · El CLV en contra marca AJUSTE (monto mínimo) y ya no cierra la vida del patrón.
 #  · Cada entrada guarda el neto del patrón, su acierto y lo que pedía la cuota. El historial anterior se conserva.
@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 MIAMI = ZoneInfo("America/New_York")
 _LOCK = threading.Lock()
 RUTAS = {}
-VERSION = "4.5.3"
+VERSION = "4.5.5"
 
 VENTANA = 5            # últimas entradas medidas para M5
 MIN_VENTANA = 3        # mínimo de medidas para calcular M5
@@ -137,7 +137,7 @@ def _estado(m5, n5, resultado):
 
 
 def _estado_real(regla, resultado):
-    """V4.5.3: primero el resultado del patrón; el CLV solo dice si el monto se queda en el mínimo."""
+    """V4.5.5: primero el resultado del patrón; el CLV solo dice si el monto se queda en el mínimo."""
     if not regla.get("cosecha"):
         return "INVERNAL"
     if regla.get("clv") is not None and float(regla["clv"]) < 0:
@@ -202,9 +202,11 @@ def registrar_graduacion(codigo, liga, mercado, angulo, clvs_graduacion, nota=""
 def linea_tarjeta(codigo, regla=None):
     """Línea para la tarjeta ANTES de enviarla (muestra el número de la entrada que sale ahora)."""
     p = _cargar()["vivos"].get(codigo)
+    if not p and regla and str(codigo).startswith(("LIB|", "FIL|")):      # V4.5.5: primera señal de una condición libre
+        p = {"entradas": 0, "clvs": [], "estado": "NUEVO", "fecha_graduacion": _ahora().isoformat()}
     if not p:
         return ""
-    if regla:       # V4.5.3: primero lo que el patrón gana en el marcador, después el CLV
+    if regla:       # V4.5.5: primero lo que el patrón gana en el marcador, después el CLV
         clv = f"{_pct(regla['clv'])}" if regla.get("clv") is not None else "en medición"
         return ((f"⚙️ Motor: {regla['motor']}\n" if regla.get("motor") else "") +
                 f"🏁 Resultado del patrón: {regla['ganadas']} ganadas de {regla['n']} · acierto {regla['acierto'] * 100:.1f}% "
@@ -239,7 +241,7 @@ def cerrar_entrada(id_senal, resultado, ganancia, clv=None, cuota_cierre="", mar
                    clv_lado_opuesto=None, lectura_capa_e="", regla=None):
     """resultado: GANADA / DIFERENTE / PUSH / SIN DATO. clv en fracción (None si no se midió:
     se anota, pero no mueve M5, igual que la validación estricta de la V4.3.2).
-    regla (V4.5.3): {"cosecha", "neto_usd", "acierto", "pedido", "clv"} del patrón, ya calculado con este cierre."""
+    regla (V4.5.5): {"cosecha", "neto_usd", "acierto", "pedido", "clv"} del patrón, ya calculado con este cierre."""
     with _LOCK:
         e = _cargar()
         pend = e["pendientes"].pop(str(id_senal), None)
@@ -300,7 +302,7 @@ def cerrar_entrada(id_senal, resultado, ganancia, clv=None, cuota_cierre="", mar
 
 
 def anular_entrada(id_senal):
-    """V4.5.3: la Llave 2 bajó esta señal a Invernal antes del partido, así que no cuenta como entrada."""
+    """V4.5.5: la Llave 2 bajó esta señal a Invernal antes del partido, así que no cuenta como entrada."""
     with _LOCK:
         e = _cargar()
         pend = e["pendientes"].pop(str(id_senal), None)
