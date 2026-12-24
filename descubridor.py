@@ -1,6 +1,18 @@
 """
-descubridor.py · Real Harvest Radar V4.5.3 ÉLITE (23 dic 2026) — 🌾 COSECHA POR SUB-PATRÓN (decisión de Sandy).
-V4.5.3 (decisión de Sandy): tres motores en paralelo; cualquiera de ellos abre la Cosecha.
+descubridor.py · Real Harvest Radar V4.5.5 ÉLITE (23 dic 2026) — 🌾 COSECHA POR SUB-PATRÓN (decisión de Sandy).
+V4.5.5 (decisión de Sandy): MODO SUPERPROACTIVO 360°.
+  6) COMBINACIONES: pares de condiciones (por ejemplo franja + movimiento de Pinnacle), con exigencia de azar más alta.
+  7) FILTROS: todo lo que pasa tus filtros de Cosecha, sin pedir patrón.
+  · Contexto de la Llave 2 (rotaciones, coaches, lesiones, incentivos…): se mide como condición. Llega después de la
+    alerta, así que informa y propone.
+  · PULSO: compara los últimos 7 días de cada mercado con los anteriores (acierto contra la cuota y CLV).
+  · Cada señal guarda qué motores la habrían abierto, tengan dinero o no: así se comparan con la misma vara.
+V4.5.4 (decisión de Sandy): DESCUBRIMIENTO LIBRE con dinero y ventana INTERMEDIA; cinco motores en paralelo.
+  4) INTERMEDIA: un sub-patrón con 4 cerradas o más, todavía sin su muestra completa, con neto positivo.
+  5) LIBRE: cualquier condición guardada en el disco (franja, día, cuota, movimiento de Pinnacle, contexto ESPN, clima…).
+     No pide una cantidad fija de jugadas: pide que el azar explique ese resultado como mucho 1 vez de cada 10
+     (LIBRE_AZAR). Un patrón corto muy claro y uno largo y constante pueden abrir por igual.
+Los tres motores de la V4.5.3 siguen intactos:
   1) 3 DE 3 · 360°: el núcleo, intacto. Lo decide main.py con su regla de siempre y aquí llega ya decidido.
   2) TEMPRANA: 2 ganadas seguidas con CLV de cierre a favor en un sub-patrón, dentro del ritmo de cada deporte.
      Sale con el primer resultado diferente. No abre si la muestra grande de ese sub-patrón ya dio neto negativo.
@@ -36,6 +48,7 @@ Si este archivo no está junto a main.py, el radar sigue igual que la V4.4.
 """
 from __future__ import annotations
 
+import math
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -422,11 +435,13 @@ def resumen_contexto() -> list:
     return out
 
 # =====================================================================
-# V4.5.3 · 🌾 COSECHA POR SUB-PATRÓN (idea de Sandy: manda la cuota que termina ganadora y el neto en USD)
+# V4.5.5 · 🌾 COSECHA POR SUB-PATRÓN (idea de Sandy: manda la cuota que termina ganadora y el neto en USD)
 # =====================================================================
 RENTA = {"min_n": 15, "min_bibno": 30, "k": 40.0, "tope": 0.05, "clv_n": 5, "unidad": 25.0, "invertible": None,
-         "min_deporte": {}, "temprana_n": 2, "temprana_on": True, "dias_deporte": {}, "dias": 3}
-VERSION = "4.5.3"
+         "min_deporte": {}, "temprana_n": 2, "temprana_on": True, "dias_deporte": {}, "dias": 3,
+         "libre_on": True, "libre_azar": 0.10, "inter_n": 4, "zona": None,
+         "comb_azar": 0.02, "comb_n": 4, "pulso_dias": 7, "pulso_n": 10}
+VERSION = "4.5.5"
 
 
 def configurar_renta(**kw):
@@ -437,9 +452,143 @@ def migrar_renta():
     CFG["exec"]("""CREATE TABLE IF NOT EXISTS renta_estados (
         clave TEXT PRIMARY KEY, tipo TEXT, base TEXT, titulo TEXT, estado TEXT, n INTEGER, ganadas INTEGER,
         requerido REAL, neto_usd REAL, clv REAL, n_clv INTEGER, actualizado_utc TEXT, motor TEXT)""")
-    if "motor" not in {r["name"] for r in CFG["rows"]("PRAGMA table_info(renta_estados)")}:
-        CFG["exec"]("ALTER TABLE renta_estados ADD COLUMN motor TEXT")
+    hay = {r["name"] for r in CFG["rows"]("PRAGMA table_info(renta_estados)")}
+    for c, t in (("motor", "TEXT"), ("azar", "REAL"), ("teo", "TEXT")):
+        if c not in hay:
+            CFG["exec"](f"ALTER TABLE renta_estados ADD COLUMN {c} {t}")
 
+
+def prob_azar(filas: list) -> float:
+    """Probabilidad de ver tantas ganadas (o más) solo por suerte, con lo que pedía cada cuota.
+    Exacta hasta 40 cerradas; con más, aproximación normal con corrección de continuidad."""
+    ps = [1.0 / float(f["cuota_entrada"]) for f in filas]
+    g = sum(1 for f in filas if f["resultado"] == "GANADA")
+    if len(ps) > 40:
+        var = sum(p * (1 - p) for p in ps)
+        return 0.5 * math.erfc((g - 0.5 - sum(ps)) / math.sqrt(2 * var)) if var > 0 else 1.0
+    dist = [1.0]
+    for p in ps:
+        dist = [(dist[j] if j < len(dist) else 0.0) * (1 - p) + (dist[j - 1] * p if j else 0.0) for j in range(len(dist) + 1)]
+    return min(1.0, sum(dist[g:]))
+
+
+SIN_LECTURA = ("", "None", "sin datos", "sin confirmar", "primera foto")
+TXT_VAR = {"franja": "", "dia": "", "finde": "", "banda": "cuota ", "pinnacle": "Pinnacle: ", "referencia": "referencia ",
+           "alternativa": "", "ritmo": "proyección de puntos ", "descanso": "", "gira": "", "altitud": "", "tv": "", "conferencia": "",
+           "cancha": "cancha ", "clima": "clima: ", "pd": "", "b2b": "", "rb2b": "", "lado": ""}
+
+
+def rasgos_libres(sport, fam, sel, linea, cuota, commence_iso, fuente="", alt_delta=0.0, ctx=None, tags=None) -> dict:
+    """Todas las condiciones conocidas de una señal en el momento de la alerta. Lo que no tiene lectura no participa."""
+    r = rasgos(sport, fam, sel, linea, float(cuota), commence_iso, ctx)
+    t = _dt(commence_iso)
+    if t:
+        loc = t.astimezone(ET)
+        r["franja"] = ("antes de las 12 PM" if loc.hour < 12 else "de 12 a 5 PM" if loc.hour < 17 else
+                       "de 5 a 8 PM" if loc.hour < 20 else "8 PM o más tarde")
+        r["dia"] = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")[loc.weekday()]
+    else:
+        r.pop("franja", None), r.pop("finde", None)
+    f = str(fuente or "")
+    r["referencia"] = ("Pinnacle directo" if f.startswith("Pinnacle") else "varias casas afiladas" if f.startswith("Multi") else
+                       "consenso" if f.startswith("Consenso") else "")
+    r["alternativa"] = "línea alternativa" if float(alt_delta or 0) > 0 else "línea principal"
+    for var, clave in (("velocidad_linea", "pinnacle"), ("ritmo", "ritmo"), ("descanso", "descanso"), ("gira", "gira"),
+                       ("altitud", "altitud"), ("tv_nacional", "tv"), ("conferencia", "conferencia"), ("cancha", "cancha"),
+                       ("clima", "clima")):
+        r[clave] = (tags or {}).get(var, "")
+    return {k: str(v).replace("|", "/") for k, v in r.items() if str(v) not in SIN_LECTURA}
+
+
+def claves_libres(base: str, r: dict) -> list:
+    out = [f"LIB|{base}||{k}={v}" for k, v in r.items()]
+    return out + [f"LIB|{base}|{r['lado']}|{k}={v}" for k, v in r.items() if k != "lado"]
+
+
+def claves_pares(base: str, r: dict) -> list:
+    """Pares de condiciones. Se omiten los que dicen lo mismo dos veces (día y fin de semana)."""
+    ks = sorted(k for k in r if k != "alternativa")
+    return [f"LIB|{base}||{a}={r[a]} & {b}={r[b]}" for i, a in enumerate(ks) for b in ks[i + 1:]
+            if {a, b} != {"dia", "finde"}]
+
+
+def variables_de(clave: str) -> list:
+    return [x.split("=")[0] for x in clave.split("|", 4)[4].split(" & ")]
+
+
+def titulo_libre(clave: str) -> str:
+    _, liga, mer, lado, cond = clave.split("|", 4)
+    nom = {"OVER": "Over", "UNDER": "Under", "FAV": "favorito", "DOG": "underdog", "PK": "pick'em"}
+    partes = []
+    for c in cond.split(" & "):
+        var, _, val = c.partition("=")
+        partes.append(f"Llave 2: {var[4:].replace('_', ' ')} {val}" if var.startswith("ll2_") else
+                      TXT_VAR.get(var, "") + nom.get(val, val))
+    return " · ".join(x for x in (f"{liga} {mer}", nom.get(lado, lado), " + ".join(partes)) if x)
+
+
+def titulo_filtros(clave: str) -> str:
+    return " ".join(clave.split("|")[1:3]) + " · filtros puros"
+
+
+def _tags_historial() -> dict:
+    out = {}
+    for r in CFG["rows"]("SELECT sig, capa, variable, valor FROM senal_etiquetas WHERE capa IN ('A', 'R', 'B')"):
+        if r["capa"] != "B":
+            out.setdefault(r["sig"], {})[r["variable"]] = r["valor"]
+        elif r["valor"] in ("a favor", "en contra"):
+            out.setdefault(r["sig"], {})["ll2_" + r["variable"]] = r["valor"]
+    return out
+
+
+def coincide_libre(sport, fam, sel, linea, cuota, juego, commence_iso, fuente, alt_delta, tags):
+    """(condición activa más firme o None, motores de condiciones que la habrían abierto, con dinero o sin él)."""
+    base = CFG["grupo"](sport, fam)
+    act = {r["clave"]: dict(r) for r in CFG["rows"](
+        "SELECT clave, azar, estado, teo FROM renta_estados WHERE tipo = 'LIBRE' AND base = ? "
+        "AND (estado = 'COSECHA' OR COALESCE(teo, '') <> '')", (base,))}
+    if not act:
+        return None, set()
+    vars_ = {v for c in act for v in variables_de(c)}
+    ctx = contexto_partido(sport, juego, sel, fam, commence_iso) if vars_ & set(DIMS_CTX) else None
+    r = rasgos_libres(sport, fam, sel, linea, cuota, commence_iso, fuente, alt_delta, ctx, tags)
+    mias = [c for c in claves_libres(base, r) + claves_pares(base, r) if c in act]
+    con = [c for c in mias if act[c]["estado"] == "COSECHA"]
+    # primero una condición simple; los pares solo si ninguna simple abre
+    mejor = min(con, key=lambda c: (" & " in c, act[c]["azar"])) if con else None
+    return mejor, {act[c]["teo"] for c in mias if act[c]["teo"]}
+
+
+def pulso(filas: list) -> dict:
+    """Últimos días contra los anteriores: ¿cambió la relación entre acierto y cuota, o el CLV?"""
+    corte = datetime.now(timezone.utc) - timedelta(days=RENTA["pulso_dias"])
+    rec = [f for f in filas if (_dt(f["commence_utc"]) or corte) > corte]
+    ant = [f for f in filas if (_dt(f["commence_utc"]) or corte) <= corte]
+
+    def exceso(xs):
+        ps = [1.0 / float(f["cuota_entrada"]) for f in xs]
+        g = sum(1 for f in xs if f["resultado"] == "GANADA")
+        return (g - sum(ps)) / len(xs), sum(p * (1 - p) for p in ps) / len(xs) ** 2
+    er, ea = evaluar(rec, 1), evaluar(ant, 1)
+    out = {"estado": "midiendo", "rec": er, "ant": ea, "z": None}
+    if len(rec) >= RENTA["pulso_n"] and len(ant) >= RENTA["pulso_n"]:
+        (m1, v1), (m0, v0) = exceso(rec), exceso(ant)
+        z = (m1 - m0) / math.sqrt(v1 + v0) if v1 + v0 > 0 else 0.0
+        clv_giro = (er["clv"] is not None and ea["clv"] is not None and er["n_clv"] >= RENTA["pulso_n"]
+                    and er["clv"] < 0 <= ea["clv"])
+        out["z"] = z
+        out["estado"] = "en ajuste" if (z <= -1.64 or clv_giro) else "acelerando" if z >= 1.64 else "estable"
+    return out
+
+
+def filas_zona() -> dict:
+    """{liga|mercado: cerradas que pasan tus filtros, una por partido y mercado, en orden}."""
+    out, vistos = {}, set()
+    for f in sorted(_filas_historial(), key=lambda f: f["commence_utc"]):
+        if (not RENTA["zona"] or RENTA["zona"](f)) and (f["event_id"], f["market_fam"]) not in vistos:
+            vistos.add((f["event_id"], f["market_fam"]))
+            out.setdefault(CFG["grupo"](f["deporte"], f["market_fam"]), []).append(f)
+    return out
 
 def min_de(base: str) -> int:
     """Muestra mínima según el ritmo del deporte: los que juegan por semana reúnen menos partidos."""
@@ -499,7 +648,7 @@ def _filas_historial() -> list:
     vistos, out = set(), []
     for r in CFG["rows"](
             "SELECT sig_id, event_id, deporte, juego, market_fam, seleccion, linea, cuota_entrada, commence_utc, resultado, "
-            "marcador, COALESCE(clv_pct, clv_novig_pct) AS clv, COALESCE(roi_original, roi_entrada) AS roi "
+            "marcador, COALESCE(clv_pct, clv_novig_pct) AS clv, COALESCE(roi_original, roi_entrada) AS roi, fuente, alt_delta "
             "FROM signals WHERE commence_utc >= ? AND resultado IN ('GANADA','PERDIDA') "
             "AND mercado IN ('h2h','spreads','totals') "
             "ORDER BY CASE WHEN COALESCE(stake_usd, 0) > 0 THEN 0 ELSE 1 END, created_utc", (desde,)):
@@ -524,9 +673,9 @@ def filas_sub() -> dict:
 
 def _guardar(clave, tipo, base, titulo, ev, ahora):
     CFG["exec"]("INSERT OR REPLACE INTO renta_estados (clave, tipo, base, titulo, estado, n, ganadas, requerido, neto_usd, "
-                "clv, n_clv, actualizado_utc, motor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "clv, n_clv, actualizado_utc, motor, azar, teo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (clave, tipo, base, titulo, ev["estado"], ev["n"], ev["ganadas"], ev["requerido"], ev["neto_usd"],
-                 ev["clv"], ev["n_clv"], ahora, ev.get("motor", "")))
+                 ev["clv"], ev["n_clv"], ahora, ev.get("motor", ""), ev.get("azar"), ev.get("teo", "")))
 
 
 def txt_renta(r) -> str:
@@ -541,46 +690,91 @@ def txt_renta(r) -> str:
 def txt_motor(r) -> str:
     m = str(r.get("motor") or "")
     nombres = {"360": "3 de 3 · Regla Maestra 360°", "3 DE 3": "3 de 3 del sub-patrón", "TEMPRANA": "detección temprana",
-               "MUESTRA": "muestra con neto positivo", "SUB": "sus sub-patrones"}
+               "MUESTRA": "muestra con neto positivo", "SUB": "sus sub-patrones y condiciones",
+               "INTERMEDIA": "ventana intermedia", "LIBRE": "descubrimiento libre",
+               "COMBINACIONES": "combinaciones de condiciones", "FILTROS": "filtros puros"}
     return " + ".join(nombres.get(x, x) for x in m.split(" + ") if x) or "en medición"
 
 
-def recalcular(carriles: dict, titulo_fn, activos_360=(), avisados=(), solo_medir=()) -> list:
+def recalcular(carriles: dict, titulo_fn, activos_360=(), avisados=(), solo_medir=(), pausados=()) -> list:
     """Recalcula carriles y sub-patrones desde el historial. main.py lo llama dentro de la transacción del cierre,
     así jugada, carril y sub-patrón se guardan juntos o no se guarda ninguno. Devuelve los cambios de estado.
     activos_360: carriles que la Regla Maestra 360° tiene en Cosecha · avisados: los que ella misma ya anunció ·
-    solo_medir: carriles que se siguen sin dinero."""
+    solo_medir: carriles que se siguen sin dinero · pausados: motores nuevos que su propio resultado puso en medición."""
     ahora = _ahora()
     antes = {r["clave"]: r["estado"] for r in CFG["rows"]("SELECT clave, estado FROM renta_estados")}
     ctx = _contextos()
-    subs, obs, bases = {}, {}, set()
+    tags = _tags_historial() if RENTA["libre_on"] else {}
+    subs, libres, pares, zona = {}, {}, {}, {}
     for f in _filas_historial():
         base = CFG["grupo"](f["deporte"], f["market_fam"])
         O = float(f["cuota_entrada"])
-        bases.add(base)
         subs.setdefault(clave_sub(base, f["market_fam"], f["seleccion"], f["linea"], O, f["roi"]), []).append(f)
-        r = rasgos(f["deporte"], f["market_fam"], f["seleccion"], f["linea"], O, f["commence_utc"], ctx.get(f["sig_id"]))
-        for clave, dims in _claves(base, r):
-            obs.setdefault("OBS|" + clave, (base, _titulo(base, dims), []))[2].append(f)
+        if RENTA["libre_on"] and (not RENTA["zona"] or RENTA["zona"](f)):       # solo lo que tus filtros dejan invertir
+            r = rasgos_libres(f["deporte"], f["market_fam"], f["seleccion"], f["linea"], O, f["commence_utc"], f["fuente"],
+                              f["alt_delta"], ctx.get(f["sig_id"]), tags.get(f["sig_id"]))
+            for clave in claves_libres(base, r):
+                libres.setdefault(clave, []).append(f)
+            for clave in claves_pares(base, r):
+                pares.setdefault(clave, []).append(f)
+            for k, v in (tags.get(f["sig_id"]) or {}).items():
+                if k.startswith("ll2_"):                 # contexto de la Llave 2: se mide y se propone
+                    libres.setdefault(f"LIB|{base}||{k}={v}", []).append(f)
+        if not RENTA["zona"] or RENTA["zona"](f):
+            zona.setdefault(base, []).append(f)
     nuevos = []
     for clave, fs in subs.items():
         base = "|".join(clave.split("|")[1:3])
         minimo = min_de(base)
         ev = evaluar(fs, minimo)
         motores = ["MUESTRA"] if ev["estado"] == "COSECHA" else []
+        if ev["estado"] == "ANTICIPACION" and ev["n"] >= RENTA["inter_n"] > 0:
+            motores.append("INTERMEDIA")
         if RENTA["temprana_on"] and not (ev["n"] >= minimo and ev["estado"] == "INVERNAL"):
             k, clv_r, a_favor = racha_agil(fs, base)
             if k >= 3 and clv_r >= CFG["clv_min"]:
                 motores.append("3 DE 3")
             elif k >= RENTA["temprana_n"] and a_favor:
                 motores.append("TEMPRANA")
+        ev["teo"] = " + ".join(motores)
+        motores = [x for x in motores if x not in pausados]
         if motores:
             ev["estado"], ev["motor"] = "COSECHA", " + ".join(motores)
         if ev["estado"] == "COSECHA" and RENTA["invertible"] and not RENTA["invertible"](clave):
             ev["estado"] = "MEDICION"               # rentable en el historial, pero tus filtros no dejan invertir ahí
         nuevos.append((clave, "SUB", base, _titulo_sub(clave), ev))
-    for clave, (base, titulo, fs) in obs.items():
-        nuevos.append((clave, "OBS", base, titulo, evaluar(fs, RENTA["min_n"])))
+    for clave, fs in libres.items():
+        ev = evaluar(fs, 2)
+        ev["azar"] = prob_azar(fs)
+        if ev["estado"] == "COSECHA":
+            if ev["azar"] > RENTA["libre_azar"]:
+                ev["estado"] = "ANTICIPACION"
+            elif "|ll2_" in clave:
+                ev["estado"] = "MEDICION"                # llega después de la alerta
+            else:
+                ev["teo"] = "LIBRE"
+                ev["estado"], ev["motor"] = ("MEDICION", "") if "LIBRE" in pausados else ("COSECHA", "LIBRE")
+        nuevos.append((clave, "LIBRE", "|".join(clave.split("|")[1:3]), titulo_libre(clave), ev))
+    for clave, fs in pares.items():
+        # Son miles: solo se guarda el par que ya es claro por sí mismo, con más exigencia que una condición simple
+        if len(fs) < RENTA["comb_n"]:
+            continue
+        ev = evaluar(fs, RENTA["comb_n"])
+        if ev["estado"] != "COSECHA":
+            continue
+        ev["azar"] = prob_azar(fs)
+        if ev["azar"] > RENTA["comb_azar"]:
+            continue
+        ev["teo"] = "COMBINACIONES"
+        ev["estado"], ev["motor"] = ("MEDICION", "") if "COMBINACIONES" in pausados else ("COSECHA", "COMBINACIONES")
+        nuevos.append((clave, "LIBRE", "|".join(clave.split("|")[1:3]), titulo_libre(clave), ev))
+    for base, fs in zona.items():
+        ev = evaluar(fs, 1)
+        ev["teo"] = "FILTROS"
+        ev["estado"], ev["motor"] = ("MEDICION", "") if "FILTROS" in pausados else ("COSECHA", "FILTROS")
+        nuevos.append((f"FIL|{base}", "FILTRO", base, titulo_filtros(f"FIL|{base}"), ev))
+        CFG["exec"]("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+                    (f"pulso|{base}", pulso(sorted(fs, key=lambda f: f["commence_utc"]))["estado"]))
     for patron, fs in carriles.items():
         ev = evaluar(fs, RENTA["min_bibno"] if patron == "MOD|BIBNO" else RENTA["min_n"])
         if patron == "MOD|BIBNO" and ev["estado"] == "COSECHA" and (ev["clv"] is None or ev["clv"] <= 0):
@@ -592,7 +786,7 @@ def recalcular(carriles: dict, titulo_fn, activos_360=(), avisados=(), solo_medi
         if patron.startswith("VERT|"):
             # Sin el 3 de 3 del carril completo, el carril sigue en Cosecha mientras un sub-patrón suyo lo esté
             base = patron.split("|", 1)[1]
-            est = {e["estado"] for _, t, b, _, e in nuevos if t == "SUB" and b == base}
+            est = {e["estado"] for _, t, b, _, e in nuevos if t in ("SUB", "LIBRE", "FILTRO") and b == base}
             ev["estado"] = next((x for x in ("COSECHA", "ANTICIPACION") if x in est), "INVERNAL")
             ev["motor"] = "SUB" if ev["estado"] == "COSECHA" else ""
         if patron in activos_360:
@@ -600,25 +794,38 @@ def recalcular(carriles: dict, titulo_fn, activos_360=(), avisados=(), solo_medi
         if patron in solo_medir and ev["estado"] == "COSECHA":
             ev["estado"] = "MEDICION"
         nuevos.append((patron, "CARRIL", patron.split("|", 1)[1], titulo_fn(patron), ev))
-    cambios = []
+    cambios, libres_mas, libres_menos = [], [], 0
     for clave, tipo, base, titulo, ev in nuevos:
         _guardar(clave, tipo, base, titulo, ev, ahora)
         viejo = antes.get(clave)
-        if tipo == "OBS" or not antes or viejo == ev["estado"] or "COSECHA" not in (viejo, ev["estado"]):
+        if not antes or viejo == ev["estado"] or "COSECHA" not in (viejo, ev["estado"]):
             continue
         r = dict(ev)
+        if tipo == "LIBRE":                      # muchas condiciones a la vez: van juntas en una sola línea
+            if ev["estado"] != "COSECHA":
+                libres_menos += 1
+                continue
+            libres_mas.append((ev["azar"], f"{titulo} ({ev['ganadas']} de {ev['n']})"))
+            CFG["exec"]("INSERT INTO desc_eventos (ts, clave, fase, texto) VALUES (?,?,?,?)",
+                        (ahora, clave, "COSECHA", f"💵 {titulo} se activa por descubrimiento libre · {txt_renta(r)}"))
+            continue
         txt = (f"💵 {titulo} pasa a Cosecha por {txt_motor(r)} · {txt_renta(r)}" if ev["estado"] == "COSECHA"
                else f"❄️ {titulo} pasa a Invernal · {txt_renta(r)}")
         CFG["exec"]("INSERT INTO desc_eventos (ts, clave, fase, texto) VALUES (?,?,?,?)", (ahora, clave, ev["estado"], txt))
         if clave not in avisados:
             cambios.append(txt)
+    if libres_mas or libres_menos:
+        libres_mas.sort()
+        cambios.append(f"🔭 Descubrimiento libre: {len(libres_mas)} condiciones nuevas en Cosecha" +
+                       (": " + ", ".join(t for _, t in libres_mas[:5]) if libres_mas else "") +
+                       f" · {libres_menos} pasan a observación")
     vivas = {x[0] for x in nuevos}
     for clave in set(antes) - vivas:                # salió de la ventana de días: sin historial reciente, sin Cosecha
         CFG["exec"]("DELETE FROM renta_estados WHERE clave = ?", (clave,))
     if not antes:
         c = [f"{t} ({txt_motor(e)})" for _, tp, _, t, e in nuevos if tp in ("SUB", "CARRIL") and e["estado"] == "COSECHA"
              and e.get("motor") != "SUB"]
-        cambios.append("🌾 Primera lectura de los tres motores con todo el historial · en Cosecha: " + (", ".join(sorted(c)) or
+        cambios.append("🌾 Primera lectura de los motores con todo el historial · en Cosecha: " + (", ".join(sorted(c)) or
                        "ninguno todavía"))
     return cambios
 
@@ -668,7 +875,14 @@ def lineas_renta(maximo: int = 14, con_obs: bool = True) -> list:
         out.append(f"{'💵' if f['estado'] == 'COSECHA' else '❄️'} Carril {f['titulo']} · {txt_renta(f)}"
                    + (f" · abre {txt_motor(f)}" if f["estado"] == "COSECHA" else ""))
     if con_obs:
-        for f in sorted([f for f in filas if f["tipo"] == "OBS" and f["estado"] == "COSECHA"],
-                        key=lambda f: -f["neto_usd"])[:4]:
-            out.append(f"🔭 En observación, sin monto · {f['titulo']} · {txt_renta(f)}")
+        act = sorted([f for f in filas if f["tipo"] == "LIBRE" and f["estado"] == "COSECHA"], key=lambda f: f["azar"])
+        prop = sorted([f for f in filas if f["tipo"] == "LIBRE" and f["estado"] == "MEDICION" and f["azar"] is not None],
+                      key=lambda f: f["azar"])
+        if act:
+            out.append(f"🔭 Descubrimiento libre: {len(act)} condiciones activas de "
+                       f"{sum(1 for f in filas if f['tipo'] == 'LIBRE')} que se miden a la vez. Las más firmes:")
+        for f in act[:8]:
+            out.append(f"💵 {f['titulo']} · {txt_renta(f)} · la suerte sola lo daría {f['azar']:.1%} de las veces")
+        for f in prop[:5]:
+            out.append(f"🔬 Propuesta en medición · {f['titulo']} · {txt_renta(f)} · la suerte sola lo daría {f['azar']:.1%}")
     return out
