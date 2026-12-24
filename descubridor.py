@@ -1,4 +1,18 @@
 """
+descubridor.py · Real Harvest Radar V4.5.3 ÉLITE (23 dic 2026) — 🌾 COSECHA POR SUB-PATRÓN (decisión de Sandy).
+V4.5.3 (decisión de Sandy): tres motores en paralelo; cualquiera de ellos abre la Cosecha.
+  1) 3 DE 3 · 360°: el núcleo, intacto. Lo decide main.py con su regla de siempre y aquí llega ya decidido.
+  2) TEMPRANA: 2 ganadas seguidas con CLV de cierre a favor en un sub-patrón, dentro del ritmo de cada deporte.
+     Sale con el primer resultado diferente. No abre si la muestra grande de ese sub-patrón ya dio neto negativo.
+  3) MUESTRA: la capa complementaria de neto en USD y acierto sobre lo que pide la cuota.
+Lo nuevo está al final del archivo (sección "COSECHA POR SUB-PATRÓN"). Motor de MUESTRA:
+  · Un sub-patrón (liga|mercado + lado + rango de ventaja) entra en Cosecha con RENTA_MIN_N+ cerradas, neto en USD
+    positivo y acierto por encima de lo que pide la cuota. Pasa a Invernal en el cierre en que deja de cumplirlo.
+  · El CLV de cierre no abre ni cierra: si el promedio es negativo o falta medirlo, el monto se queda en el mínimo.
+  · Los estados se calculan siempre desde el historial del disco, en la misma transacción que cierra la jugada.
+  · Los demás rasgos (franja, día, cuota, ESPN) se siguen midiendo en 🔭 observación, sin monto.
+Con RENTA=false el módulo trabaja igual que en la V4.5. Descripción de la V4.5:
+
 descubridor.py · Real Harvest Radar V4.5 ÉLITE (19 dic 2026) — módulo aparte, 100% aditivo.
 Idea de Sandy: que el disco (/var/data/v2) se recorra solo, 24/7, buscando CUALQUIER patrón que demuestre
 cosecha real con CLV de cierre positivo, además del 3 de 3 de la Regla Maestra 360°.
@@ -405,4 +419,256 @@ def resumen_contexto() -> list:
     out = []
     for nombre, fs in grupos.items():
         out.append(f"{nombre}: {len(fs)} medidas · {_txt_serie(fs)}")
+    return out
+
+# =====================================================================
+# V4.5.3 · 🌾 COSECHA POR SUB-PATRÓN (idea de Sandy: manda la cuota que termina ganadora y el neto en USD)
+# =====================================================================
+RENTA = {"min_n": 15, "min_bibno": 30, "k": 40.0, "tope": 0.05, "clv_n": 5, "unidad": 25.0, "invertible": None,
+         "min_deporte": {}, "temprana_n": 2, "temprana_on": True, "dias_deporte": {}, "dias": 3}
+VERSION = "4.5.3"
+
+
+def configurar_renta(**kw):
+    RENTA.update(kw)
+
+
+def migrar_renta():
+    CFG["exec"]("""CREATE TABLE IF NOT EXISTS renta_estados (
+        clave TEXT PRIMARY KEY, tipo TEXT, base TEXT, titulo TEXT, estado TEXT, n INTEGER, ganadas INTEGER,
+        requerido REAL, neto_usd REAL, clv REAL, n_clv INTEGER, actualizado_utc TEXT, motor TEXT)""")
+    if "motor" not in {r["name"] for r in CFG["rows"]("PRAGMA table_info(renta_estados)")}:
+        CFG["exec"]("ALTER TABLE renta_estados ADD COLUMN motor TEXT")
+
+
+def min_de(base: str) -> int:
+    """Muestra mínima según el ritmo del deporte: los que juegan por semana reúnen menos partidos."""
+    return int(RENTA["min_deporte"].get(base.split("|")[0], RENTA["min_n"]))
+
+
+def racha_agil(filas: list, base: str) -> tuple:
+    """(ganadas seguidas con CLV medido, CLV promedio, todas con CLV a favor), solo con partidos recientes para el
+    ritmo del deporte. Un resultado diferente la reinicia; una ganada sin CLV medido no suma ni la corta."""
+    dias = RENTA["dias_deporte"].get(base.split("|")[0], RENTA["dias"])
+    limite = datetime.now(timezone.utc) - timedelta(days=dias)
+    clvs = []
+    for f in sorted(filas, key=lambda f: f["commence_utc"], reverse=True):
+        t = _dt(f["commence_utc"])
+        if f["resultado"] == "PERDIDA" or t is None or t < limite:
+            break
+        if f["clv"] is not None:
+            clvs.append(float(f["clv"]))
+    return len(clvs), (sum(clvs) / len(clvs) if clvs else None), bool(clvs) and min(clvs) > 0
+
+
+def rango_ventaja(roi) -> str:
+    v = float(roi or 0.0)
+    return "menos de 2.5%" if v < 0.025 else ("2.5% a 4.9%" if v < 0.05 else "5% o más")
+
+
+def clave_sub(base: str, fam: str, sel: str, linea, cuota: float, roi) -> str:
+    return f"SUB|{base}|{_lado(fam, sel, linea, float(cuota))}|{rango_ventaja(roi)}"
+
+
+def _titulo_sub(clave: str) -> str:
+    _, liga, mer, lado, rango = clave.split("|")
+    lado = {"OVER": "Over", "UNDER": "Under", "FAV": "favorito", "DOG": "underdog", "PK": "pick'em"}.get(lado, lado)
+    return f"{liga} {mer} · {lado} · ventaja {rango}"
+
+
+def evaluar(filas: list, minimo: int) -> dict:
+    """Resultado real de un grupo a unidad fija: ganadas, acierto que pide la cuota, neto en USD y CLV promedio."""
+    fs = [f for f in filas if f["resultado"] in ("GANADA", "PERDIDA")]
+    n = len(fs)
+    g = sum(1 for f in fs if f["resultado"] == "GANADA")
+    neto = sum(((float(f["cuota_entrada"]) - 1.0) if f["resultado"] == "GANADA" else -1.0) * f.get("parte", 1.0)
+               for f in fs) * RENTA["unidad"]
+    req = sum(1.0 / float(f["cuota_entrada"]) for f in fs) / n if n else 0.0
+    clvs = [float(f["clv"]) for f in fs if f["clv"] is not None]
+    clv = sum(clvs) / len(clvs) if clvs else None
+    cumple = n > 0 and neto > 1e-9 and g / n > req + 1e-12
+    estado = "COSECHA" if (cumple and n >= minimo) else ("ANTICIPACION" if cumple else "INVERNAL")
+    return {"n": n, "ganadas": g, "requerido": req, "neto_usd": round(neto, 2), "clv": clv, "n_clv": len(clvs),
+            "estado": estado}
+
+
+def _filas_historial() -> list:
+    """Todas las señales directas cerradas de la ventana. Cada partido + mercado + lado cuenta una sola vez
+    (si una de ellas llevó dinero, cuenta esa). Si la lectura falla, el error sube y nada se modifica."""
+    desde = (datetime.now(timezone.utc) - timedelta(days=CFG["dias"])).isoformat(timespec="seconds")
+    vistos, out = set(), []
+    for r in CFG["rows"](
+            "SELECT sig_id, event_id, deporte, juego, market_fam, seleccion, linea, cuota_entrada, commence_utc, resultado, "
+            "marcador, COALESCE(clv_pct, clv_novig_pct) AS clv, COALESCE(roi_original, roi_entrada) AS roi "
+            "FROM signals WHERE commence_utc >= ? AND resultado IN ('GANADA','PERDIDA') "
+            "AND mercado IN ('h2h','spreads','totals') "
+            "ORDER BY CASE WHEN COALESCE(stake_usd, 0) > 0 THEN 0 ELSE 1 END, created_utc", (desde,)):
+        k = (r["event_id"], r["market_fam"], r["seleccion"])
+        if k in vistos:
+            continue
+        vistos.add(k)
+        f = dict(r)
+        f["parte"] = 0.5 if "línea de cuarto" in str(f.get("marcador") or "") else 1.0
+        out.append(f)
+    return out
+
+
+def filas_sub() -> dict:
+    """{sub-patrón: cerradas en orden de partido}: el mismo historial que usa la decisión."""
+    out = {}
+    for f in sorted(_filas_historial(), key=lambda f: f["commence_utc"]):
+        base = CFG["grupo"](f["deporte"], f["market_fam"])
+        out.setdefault(clave_sub(base, f["market_fam"], f["seleccion"], f["linea"], f["cuota_entrada"], f["roi"]), []).append(f)
+    return out
+
+
+def _guardar(clave, tipo, base, titulo, ev, ahora):
+    CFG["exec"]("INSERT OR REPLACE INTO renta_estados (clave, tipo, base, titulo, estado, n, ganadas, requerido, neto_usd, "
+                "clv, n_clv, actualizado_utc, motor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (clave, tipo, base, titulo, ev["estado"], ev["n"], ev["ganadas"], ev["requerido"], ev["neto_usd"],
+                 ev["clv"], ev["n_clv"], ahora, ev.get("motor", "")))
+
+
+def txt_renta(r) -> str:
+    n = int(r["n"] or 0)
+    if not n:
+        return "todavía sin cerradas"
+    clv = f"CLV {float(r['clv']) * 100:+.2f}% en {r['n_clv']}" if r["clv"] is not None else "CLV en medición"
+    return (f"{r['ganadas']} ganadas y {n - r['ganadas']} diferentes · acierto {r['ganadas'] / n:.1%} (la cuota pide "
+            f"{r['requerido']:.1%}) · neto {r['neto_usd']:+,.2f} USD a ${RENTA['unidad']:,.0f} por jugada · {clv}")
+
+
+def txt_motor(r) -> str:
+    m = str(r.get("motor") or "")
+    nombres = {"360": "3 de 3 · Regla Maestra 360°", "3 DE 3": "3 de 3 del sub-patrón", "TEMPRANA": "detección temprana",
+               "MUESTRA": "muestra con neto positivo", "SUB": "sus sub-patrones"}
+    return " + ".join(nombres.get(x, x) for x in m.split(" + ") if x) or "en medición"
+
+
+def recalcular(carriles: dict, titulo_fn, activos_360=(), avisados=(), solo_medir=()) -> list:
+    """Recalcula carriles y sub-patrones desde el historial. main.py lo llama dentro de la transacción del cierre,
+    así jugada, carril y sub-patrón se guardan juntos o no se guarda ninguno. Devuelve los cambios de estado.
+    activos_360: carriles que la Regla Maestra 360° tiene en Cosecha · avisados: los que ella misma ya anunció ·
+    solo_medir: carriles que se siguen sin dinero."""
+    ahora = _ahora()
+    antes = {r["clave"]: r["estado"] for r in CFG["rows"]("SELECT clave, estado FROM renta_estados")}
+    ctx = _contextos()
+    subs, obs, bases = {}, {}, set()
+    for f in _filas_historial():
+        base = CFG["grupo"](f["deporte"], f["market_fam"])
+        O = float(f["cuota_entrada"])
+        bases.add(base)
+        subs.setdefault(clave_sub(base, f["market_fam"], f["seleccion"], f["linea"], O, f["roi"]), []).append(f)
+        r = rasgos(f["deporte"], f["market_fam"], f["seleccion"], f["linea"], O, f["commence_utc"], ctx.get(f["sig_id"]))
+        for clave, dims in _claves(base, r):
+            obs.setdefault("OBS|" + clave, (base, _titulo(base, dims), []))[2].append(f)
+    nuevos = []
+    for clave, fs in subs.items():
+        base = "|".join(clave.split("|")[1:3])
+        minimo = min_de(base)
+        ev = evaluar(fs, minimo)
+        motores = ["MUESTRA"] if ev["estado"] == "COSECHA" else []
+        if RENTA["temprana_on"] and not (ev["n"] >= minimo and ev["estado"] == "INVERNAL"):
+            k, clv_r, a_favor = racha_agil(fs, base)
+            if k >= 3 and clv_r >= CFG["clv_min"]:
+                motores.append("3 DE 3")
+            elif k >= RENTA["temprana_n"] and a_favor:
+                motores.append("TEMPRANA")
+        if motores:
+            ev["estado"], ev["motor"] = "COSECHA", " + ".join(motores)
+        if ev["estado"] == "COSECHA" and RENTA["invertible"] and not RENTA["invertible"](clave):
+            ev["estado"] = "MEDICION"               # rentable en el historial, pero tus filtros no dejan invertir ahí
+        nuevos.append((clave, "SUB", base, _titulo_sub(clave), ev))
+    for clave, (base, titulo, fs) in obs.items():
+        nuevos.append((clave, "OBS", base, titulo, evaluar(fs, RENTA["min_n"])))
+    for patron, fs in carriles.items():
+        ev = evaluar(fs, RENTA["min_bibno"] if patron == "MOD|BIBNO" else RENTA["min_n"])
+        if patron == "MOD|BIBNO" and ev["estado"] == "COSECHA" and (ev["clv"] is None or ev["clv"] <= 0):
+            ev["estado"] = "ANTICIPACION"           # el Bloque NO conserva su exigencia de CLV positivo
+        if patron.startswith("ESPEJO|") and ev["estado"] == "COSECHA" and (ev["clv"] is None or ev["clv"] < 0):
+            ev["estado"] = "ANTICIPACION"           # el Espejo conserva su exigencia de CLV de cierre ≥ 0.0%
+        if ev["estado"] == "COSECHA":
+            ev["motor"] = "MUESTRA"
+        if patron.startswith("VERT|"):
+            # Sin el 3 de 3 del carril completo, el carril sigue en Cosecha mientras un sub-patrón suyo lo esté
+            base = patron.split("|", 1)[1]
+            est = {e["estado"] for _, t, b, _, e in nuevos if t == "SUB" and b == base}
+            ev["estado"] = next((x for x in ("COSECHA", "ANTICIPACION") if x in est), "INVERNAL")
+            ev["motor"] = "SUB" if ev["estado"] == "COSECHA" else ""
+        if patron in activos_360:
+            ev["estado"], ev["motor"] = "COSECHA", "360"
+        if patron in solo_medir and ev["estado"] == "COSECHA":
+            ev["estado"] = "MEDICION"
+        nuevos.append((patron, "CARRIL", patron.split("|", 1)[1], titulo_fn(patron), ev))
+    cambios = []
+    for clave, tipo, base, titulo, ev in nuevos:
+        _guardar(clave, tipo, base, titulo, ev, ahora)
+        viejo = antes.get(clave)
+        if tipo == "OBS" or not antes or viejo == ev["estado"] or "COSECHA" not in (viejo, ev["estado"]):
+            continue
+        r = dict(ev)
+        txt = (f"💵 {titulo} pasa a Cosecha por {txt_motor(r)} · {txt_renta(r)}" if ev["estado"] == "COSECHA"
+               else f"❄️ {titulo} pasa a Invernal · {txt_renta(r)}")
+        CFG["exec"]("INSERT INTO desc_eventos (ts, clave, fase, texto) VALUES (?,?,?,?)", (ahora, clave, ev["estado"], txt))
+        if clave not in avisados:
+            cambios.append(txt)
+    vivas = {x[0] for x in nuevos}
+    for clave in set(antes) - vivas:                # salió de la ventana de días: sin historial reciente, sin Cosecha
+        CFG["exec"]("DELETE FROM renta_estados WHERE clave = ?", (clave,))
+    if not antes:
+        c = [f"{t} ({txt_motor(e)})" for _, tp, _, t, e in nuevos if tp in ("SUB", "CARRIL") and e["estado"] == "COSECHA"
+             and e.get("motor") != "SUB"]
+        cambios.append("🌾 Primera lectura de los tres motores con todo el historial · en Cosecha: " + (", ".join(sorted(c)) or
+                       "ninguno todavía"))
+    return cambios
+
+
+def fila(clave: str):
+    try:
+        r = CFG["rows"]("SELECT * FROM renta_estados WHERE clave = ?", (clave,))
+        return dict(r[0]) if r else None
+    except Exception as e:
+        print(f"[RENTA] fila {clave}: {type(e).__name__}: {e}")
+        return None
+
+
+def fraccion(r: dict, cuota: float) -> tuple:
+    """(fracción del bankroll, motivo). Medio Kelly con la ventaja demostrada, encogida según la muestra:
+    con pocas cerradas casi no se mueve; cada cierre la sube o la baja. None en fracción = queda en el mínimo.
+    La detección temprana y el 3 de 3 de un sub-patrón entran siempre con el mínimo."""
+    if "MUESTRA" not in str(r.get("motor") or ""):
+        return None, "entrada ágil: monto mínimo"
+    if r["clv"] is None or int(r["n_clv"] or 0) < RENTA["clv_n"]:
+        return None, "CLV todavía en medición: monto mínimo"
+    if float(r["clv"]) < 0:
+        return None, f"CLV promedio {float(r['clv']) * 100:+.2f}%: monto mínimo"
+    O = float(cuota)
+    ventaja = (r["ganadas"] - r["n"] * r["requerido"]) / (r["n"] + RENTA["k"])
+    p = 1.0 / O + ventaja
+    f = max(0.0, 0.5 * (p * O - 1.0) / (O - 1.0))
+    return min(RENTA["tope"], f), f"medio Kelly {f:.2%} con {r['n']} cerradas"
+
+
+def llenar_contexto_historial():
+    """Contexto ESPN de las cerradas (usa la red: se llama siempre fuera de la transacción)."""
+    _llenar_contexto(sorted(_filas_historial(), key=lambda f: f["commence_utc"]))
+
+
+def lineas_renta(maximo: int = 14, con_obs: bool = True) -> list:
+    filas = [dict(r) for r in CFG["rows"]("SELECT * FROM renta_estados ORDER BY n DESC")]
+    out = []
+    for icono, est in (("💵 Cosecha", "COSECHA"), ("🔬 Medición", "MEDICION"), ("🔭 Anticipación", "ANTICIPACION"), ("❄️ Invernal", "INVERNAL")):
+        grupo = [f for f in filas if f["tipo"] == "SUB" and f["estado"] == est]
+        for f in grupo[:maximo if est == "COSECHA" else 6]:
+            nota = " · sin monto: tus filtros de Cosecha siguen activos" if est == "MEDICION" else (
+                f" · la muestra se completa con {min_de(f['base'])} cerradas; la detección temprana puede abrirlo antes"
+                if est == "ANTICIPACION" else f" · abre {txt_motor(f)}" if est == "COSECHA" else "")
+            out.append(f"{icono} · {f['titulo']} · {txt_renta(f)}{nota}")
+    for f in [f for f in filas if f["tipo"] == "CARRIL" and f["n"] and (f["motor"] == "360" or not f["clave"].startswith("VERT|"))]:
+        out.append(f"{'💵' if f['estado'] == 'COSECHA' else '❄️'} Carril {f['titulo']} · {txt_renta(f)}"
+                   + (f" · abre {txt_motor(f)}" if f["estado"] == "COSECHA" else ""))
+    if con_obs:
+        for f in sorted([f for f in filas if f["tipo"] == "OBS" and f["estado"] == "COSECHA"],
+                        key=lambda f: -f["neto_usd"])[:4]:
+            out.append(f"🔭 En observación, sin monto · {f['titulo']} · {txt_renta(f)}")
     return out
