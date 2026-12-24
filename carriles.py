@@ -1,6 +1,6 @@
 """
-carriles.py · Real Harvest Radar V4.5.3 ÉLITE (23 dic 2026) — el marcador final manda (norte de Sandy).
-V4.5.3: cada carril y cada sub-patrón guarda su resultado con dinero real: ganadas, diferentes, acierto, lo que pedía la
+carriles.py · Real Harvest Radar V4.5.5 ÉLITE (23 dic 2026) — el marcador final manda (norte de Sandy).
+V4.5.5: cada carril y cada sub-patrón guarda su resultado con dinero real: ganadas, diferentes, acierto, lo que pedía la
 cuota y neto en USD. La entrada que cierra el tramo también queda contada. Este archivo anota; la decisión se toma en un
 solo lugar (renta_estados, dentro del cierre unificado de main.py) y aquí llega ya tomada, igual que a vida_patrones.py.
 Los tramos anteriores se conservan; las columnas nuevas quedan vacías en ellos.
@@ -24,7 +24,7 @@ import os
 import threading
 from datetime import datetime, timezone
 
-VERSION = "4.5.3"
+VERSION = "4.5.5"
 RUTAS = {"dir": ".", "estado": "carriles_estado.json", "csv": "carriles.csv", "doble": "doble_alineacion.csv"}
 _LOCK = threading.Lock()
 
