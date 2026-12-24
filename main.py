@@ -1,4 +1,24 @@
 """
+V4.5.3 ÉLITE (23 dic 2026) — 🌾 COSECHA POR SUB-PATRÓN (decisión de Sandy), sobre la V4.5.
+0) V4.5.3 · TRES MOTORES EN PARALELO (decisión de Sandy); cualquiera abre la Cosecha:
+   · 3 DE 3 + REGLA MAESTRA 360°: el núcleo, con su regla de siempre (sube con 3 de 3, hiberna con 1 fallo). Los carriles
+     que hoy están en Cosecha en tu disco siguen en Cosecha.
+   · TEMPRANA: 2 ganadas seguidas con CLV a favor en un sub-patrón, según el ritmo de cada deporte. Monto mínimo.
+   · MUESTRA: el punto 1, como capa complementaria.
+   Cada entrada guarda qué motor la abrió, y /motores compara el resultado real de cada uno.
+1) Motor de MUESTRA: un sub-patrón (liga|mercado + lado + rango de ventaja) entra en 💵 con RENTA_MIN_N (15)
+   cerradas, neto en USD positivo y acierto por encima de lo que pide la cuota.
+   Flujo, Espejo, Capa E y Competidor B también pueden entrar por esta vía; el Bloque NO conserva 30 cerradas y CLV > 0,
+   y el Espejo su CLV de cierre ≥ 0.
+2) CLV: si el promedio es negativo (o falta medirlo), el monto se queda en el mínimo. No abre ni cierra carriles.
+3) cierre_unificado(): jugadas, combinadas, carriles y sub-patrones se guardan en una sola transacción.
+4) Monto entre $25 (o 2.5%) y 5%: medio Kelly con la ventaja demostrada, según la muestra. El Escudo sigue mandando.
+   Combinadas en medición sin dinero (COMB_DINERO=true las reactiva).
+5) Respaldo del disco en DATA_DIR/respaldos: antes del primer arranque de esta versión y cada madrugada (guarda 3).
+6) carriles.py y vida_patrones.py leen la misma decisión (renta_estados) apenas se guarda: los cuatro archivos dicen lo
+   mismo. Si uno no es de esta versión, el saludo de arranque lo avisa.
+Interruptores: RENTA_DINERO=false mide todo sin poner dinero · RENTA=false vuelve a la V4.5.
+
 V4.5 ÉLITE (19 dic 2026) — 🌾 Cosecha validada en disco, Invernal y Descubridor abierto (decisiones de Sandy).
 100% aditiva: todo lo de la V4.4 sigue igual (Regla Maestra 360°, carriles, Escudo, exposición simultánea, freno del
 10%, una entrada por partido, Capa de Vida, Lupita, Llave 2 quirúrgica, combinadas, ESPEJO, Competidor B).
@@ -226,6 +246,8 @@ import json
 import re
 import time
 import csv
+import shutil
+import contextlib
 import math
 import html
 import gzip
@@ -323,7 +345,8 @@ ESCALERA_ON = os.getenv("ESCALERA", "true").lower() == "true"
 ESCALERA_BASE = 1000.0                                                      # referencia fija de la escalera
 ESCALERA_BANKROLL = float(os.getenv("ESCALERA_BANKROLL", "1000"))          # único parámetro: $2000 → $100/$150/$200 · escudo $50
 ESCALERA_USD = {"n1": 50.0, "n2": 75.0, "n3": 100.0, "escudo": 25.0}       # montos sobre la base de $1,000
-ESCALERA_NOMBRE = {"n1": "Nivel 1", "n2": "Nivel 2", "n3": "Nivel 3", "escudo": "Escudo"}
+ESCALERA_NOMBRE = {"n1": "Nivel 1", "n2": "Nivel 2", "n3": "Nivel 3", "escudo": "Escudo",
+                   "minimo": "Monto mínimo", "n1_360": "Nivel 1", "muestra": "Monto por muestra"}
 ESCALERA_ROI_N2 = 0.035                                                     # ROI calibrado para Nivel 2
 ESCALERA_ROI_N3 = 0.042                                                     # ROI calibrado para Nivel 3
 ESCALERA_ROI_TECHO = 0.05                                                   # Nivel 3 solo hasta 4.9%; 5%+ sigue en 🔍 con sombra
@@ -421,6 +444,23 @@ DESC_ON = os.getenv("DESCUBRIDOR", "true").lower() == "true"
 DESC_CADA_MIN = int(os.getenv("DESC_CADA_MIN", "20"))
 DESC_DIAS = int(os.getenv("DESC_DIAS", "45"))
 DESC_CTX_MAX = int(os.getenv("DESC_CTX_MAX", "60"))                       # contextos ESPN nuevos por pasada
+# V4.5.3 · 🌾 Cosecha por sub-patrón (decisión de Sandy, 23 dic)
+RENTA_PEDIDA = os.getenv("RENTA", "true").lower() == "true"
+RENTA_ON = False                                                          # se activa al cargar descubridor.py (V4.5.3)
+RENTA_DINERO = os.getenv("RENTA_DINERO", "true").lower() == "true"        # false: mide y decide, sin poner dinero
+RENTA_MIN_N = int(os.getenv("RENTA_MIN_N", "15"))                         # cerradas mínimas del sub-patrón
+RENTA_MIN_DEPORTE = os.getenv("RENTA_MIN_DEPORTE", "NFL:10,NCAAF:10,EPL:10,LALIGA:10,SERIEA:10,UCL:10")  # juegan por semana
+TEMPRANA_ON = os.getenv("TEMPRANA", "true").lower() == "true"             # motor de detección temprana
+TEMPRANA_N = max(2, int(os.getenv("TEMPRANA_N", "2")))                    # ganadas seguidas con CLV a favor
+TEMPRANA_DIAS = int(os.getenv("TEMPRANA_DIAS", "3"))                      # vigencia en deportes de juego diario
+TEMPRANA_DIAS_DEPORTE = os.getenv("TEMPRANA_DIAS_DEPORTE", "NFL:10,NCAAF:10,EPL:10,LALIGA:10,SERIEA:10,UCL:16")
+RENTA_K = float(os.getenv("RENTA_K", "40"))                               # peso de la cuota frente a la muestra
+RENTA_TOPE = min(0.05, float(os.getenv("RENTA_TOPE", "0.05")))            # tope por entrada, nunca más de 5%
+RENTA_CLV_N = int(os.getenv("RENTA_CLV_N", "5"))                          # cierres con CLV para dejar crecer el monto
+COMB_DINERO = os.getenv("COMB_DINERO", "false").lower() == "true"         # combinadas: solo medición
+RESPALDOS_MAX = int(os.getenv("RESPALDOS_MAX", "3"))
+RM_BAJA_TXT = "hiberna con 1 fallo en Cosecha"
+VERSION_RADAR = "4.5.3"
 PLAN_CREDITOS = int(os.getenv("PLAN_CREDITOS", "5000000"))
 LIGERA_INI_ET = float(os.getenv("LIGERA_INI_ET", "1"))
 LIGERA_FIN_ET = float(os.getenv("LIGERA_FIN_ET", "9"))
@@ -442,6 +482,8 @@ DB_FILE = os.getenv("DB_FILE", os.path.join(DATA_DIR, "real_harvest_v35.db"))
 # V4.3.8 · 🌱 Capa de Vida y Régimen de Patrones (módulo aparte; si falta, el radar sigue igual)
 try:
     import vida_patrones as vida
+    if RENTA_PEDIDA and getattr(vida, "VERSION", "") != VERSION_RADAR:
+        raise ImportError(f"vida_patrones.py no es la versión {VERSION_RADAR}")
     vida.configurar(DATA_DIR)
     VIDA_ON = os.getenv("VIDA_ON", "true").lower() != "false"
 except Exception as _e_vida:
@@ -451,6 +493,8 @@ except Exception as _e_vida:
 # V4.4 · 🛤️ permanencia y rendimiento de cada carril en Telegram (módulo aparte; si falta, el radar sigue igual)
 try:
     import carriles
+    if RENTA_PEDIDA and getattr(carriles, "VERSION", "") != VERSION_RADAR:
+        raise ImportError(f"carriles.py no es la versión {VERSION_RADAR}")
     carriles.configurar(DATA_DIR)
     CARRILES_ON = os.getenv("CARRILES_ON", "true").lower() != "false"
 except Exception as _e_car:
@@ -2286,6 +2330,13 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             # V3.6 + V3.9.3: etiqueta 💵/🔍 con las reglas del perfil, monto con tope firme por partido
             etiqueta, motivo_etq = decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport, roi_cal, o.get("point"),
                                                     edad=age_t)
+            # V4.5.3 · 🌾 el dinero lo abre el sub-patrón (lado + rango de ventaja), no la vertical completa
+            sub_clave = (descubridor.clave_sub(grupo_de(sport, fam), fam, o["name"], o.get("point"), O, roi)
+                         if (RENTA_ON and not is_period) else None)
+            vert_360 = bool(sub_clave) and renta_360(sport, fam)     # V4.5.3: el 3 de 3 del carril abre como siempre
+            if sub_clave and etiqueta == ETQ_COSECHA and not es_actualizacion and not vert_360 \
+                    and renta_estado(sub_clave) != "COSECHA":
+                etiqueta, motivo_etq = ETQ_CALIB, f"vertical {grupo_de(sport, fam)} · {renta_motivo(sub_clave)}"
             # V3.9.5 (mejora 2): una sola entrada 💵 por partido; 🔀 GIRO y 📌 CORRELACIÓN
             conflicto_tipo, conflicto_txt = None, None
             if not es_actualizacion:
@@ -2321,7 +2372,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             # V4.5 · 🔭 Descubridor: un patrón confirmado en partidos nuevos abre la Cosecha a la señal que solo frenaba
             # la vertical en Invernal (pasa toda la alineación: filtros, biblioteca, una entrada por partido).
             desc_patron = None
-            if (V45_ON and DESC_ON and descubridor and not es_actualizacion and etiqueta != ETQ_COSECHA
+            if (V45_ON and DESC_ON and descubridor and not RENTA_ON and not es_actualizacion and etiqueta != ETQ_COSECHA
                     and not fuerza_lab and not biblioteca_no and not is_period):
                 try:
                     if capae_elegible or decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport, roi_cal,
@@ -2385,7 +2436,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                     if desc_patron:
                         patron = desc_patron            # V4.5: escalón del patrón descubierto (entra en Escudo)
                     # V4.4: ⚡ Doble Alineación del carril + ventaja de entrada de esta señal deciden el escalón
-                    stake_usd, stake_tier_pct, nivel_esc, motivo_motor = motor_escalera_v44(used_tier, patron, roi)
+                    stake_usd, stake_tier_pct, nivel_esc, motivo_motor = motor_escalera_v44(
+                        used_tier, patron, roi, cuota=O, sub=None if (regla_bibno or vert_360) else sub_clave)
                 if motivo_motor:
                     etiqueta, motivo_etq = ETQ_CALIB, motivo_motor
                     stake_usd, stake_tier_pct, nivel_esc = 0.0, 0.0, None
@@ -2515,7 +2567,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 motivo_txt = motivo_etq
             bloque_7 = []
             # V4.3.8 · 🌱 patrón que habilitó esta 💵 (para su línea de CLV y su vida en Telegram)
-            patron_vida = ((desc_patron or ("MOD|BIBNO" if regla_bibno else f"VERT|{grupo_de(sport, fam)}"))
+            patron_vida = ((desc_patron or ("MOD|BIBNO" if regla_bibno else (None if vert_360 else sub_clave) or f"VERT|{grupo_de(sport, fam)}"))
                            if (etiqueta == ETQ_COSECHA and not es_actualizacion) else None)
             linea_vida = vida_linea(patron_vida)
             if es_actualizacion:
@@ -2747,7 +2799,67 @@ def _db():
     return conn
 
 
+_TX = threading.local()
+
+
+@contextlib.contextmanager
+def transaccion():
+    """V4.5.3: todo lo que este hilo lea o escriba adentro con v36_rows / v36_exec va en una sola transacción."""
+    with DB_LOCK:
+        conn = _db()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _TX.conn = conn
+            yield
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            _TX.conn = None
+            conn.close()
+
+
+def respaldar_disco(nombre: str) -> str:
+    """V4.5.3: copia completa y consistente de la base en DATA_DIR/respaldos. Devuelve el texto del resultado."""
+    if not os.path.exists(DB_FILE):
+        return "disco nuevo: todavía no hay historial que respaldar"
+    carpeta = os.path.join(DATA_DIR, "respaldos")
+    os.makedirs(carpeta, exist_ok=True)
+    destino = os.path.join(carpeta, nombre)
+    if os.path.exists(destino):
+        return f"respaldo {nombre} ya existe"
+    peso = os.path.getsize(DB_FILE) + (os.path.getsize(DB_FILE + "-wal") if os.path.exists(DB_FILE + "-wal") else 0)
+    if shutil.disk_usage(carpeta).free < peso * 1.5 + 20_000_000:
+        return "⚠️ respaldo en espera: hace falta más espacio libre en el disco"
+    tmp = destino + ".tmp"
+    a, b = sqlite3.connect(DB_FILE, timeout=30), sqlite3.connect(tmp)
+    try:
+        a.backup(b)
+        ok = b.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    finally:
+        b.close()
+        a.close()
+    if not ok:
+        os.remove(tmp)
+        return "⚠️ el respaldo no pasó la verificación y se descartó"
+    os.replace(tmp, destino)
+    registros = destino[:-3] + "_registros"                    # la vida y los carriles viven en archivos aparte
+    os.makedirs(registros, exist_ok=True)
+    for x in os.listdir(DATA_DIR):
+        if x.startswith(("vida_", "giros", "carriles", "doble_")) and x.endswith((".json", ".csv")):
+            shutil.copy2(os.path.join(DATA_DIR, x), os.path.join(registros, x))
+    diarios = sorted(x for x in os.listdir(carpeta) if x.startswith("diario_") and x.endswith(".db"))
+    for x in diarios[:-max(1, RESPALDOS_MAX)]:
+        os.remove(os.path.join(carpeta, x))
+        shutil.rmtree(os.path.join(carpeta, x[:-3] + "_registros"), ignore_errors=True)
+    return f"respaldo {nombre} guardado y verificado ({peso / 1e6:.1f} MB)"
+
+
 def v36_rows(sql: str, params=()):
+    tx = getattr(_TX, "conn", None)
+    if tx is not None:
+        return tx.execute(sql, params).fetchall()
     with DB_LOCK:
         conn = _db()
         try:
@@ -2757,6 +2869,9 @@ def v36_rows(sql: str, params=()):
 
 
 def v36_exec(sql: str, params=()):
+    tx = getattr(_TX, "conn", None)
+    if tx is not None:
+        return tx.execute(sql, params).rowcount
     with DB_LOCK:
         conn = _db()
         try:
@@ -4188,9 +4303,12 @@ def escalera_v44(patron: str, ventaja=None):
     return "n1", True
 
 
-def motor_escalera_v44(used_tier_pct: float, patron: str, ventaja=None, ya_invertido_usd: float = 0.0):
+def motor_escalera_v44(used_tier_pct: float, patron: str, ventaja=None, ya_invertido_usd: float = 0.0,
+                       cuota=None, sub=None):
     """Escalón del carril con ⚡ Doble Alineación. Si un tope no deja entrar el escalón, baja uno por uno hasta el
     piso de $25 (nunca sube por encima de lo que la regla autoriza). Devuelve (usd, pct, nivel, motivo)."""
+    if RENTA_PEDIDA:
+        return motor_renta(used_tier_pct, sub or patron, cuota)       # V4.5.3
     nivel, da = escalera_v44(patron, ventaja)
     orden = ["n3", "n2", "n1", "escudo"]
     ultimo = None
@@ -4200,6 +4318,236 @@ def motor_escalera_v44(used_tier_pct: float, patron: str, ventaja=None, ya_inver
             return r
         ultimo = r
     return ultimo
+
+
+# ---------------- V4.5.3 · 🌾 Cosecha por sub-patrón: estados, monto y cierre unificado ----------------
+
+def renta_estado(clave: str) -> str:
+    r = descubridor.fila(clave) if descubridor else None
+    return "COSECHA" if (r and r["estado"] == "COSECHA") else "LABORATORIO"
+
+
+def renta_360(sport: str, fam: str) -> bool:
+    """¿El carril liga|mercado completo está en Cosecha por su 3 de 3 (o por /promover)?"""
+    r = descubridor.fila(f"VERT|{grupo_de(sport, fam)}") if descubridor else None
+    return bool(r and r["estado"] == "COSECHA" and r["motor"] == "360")
+
+
+def motor_txt(patron: str) -> str:
+    r = descubridor.fila(patron) if (RENTA_ON and patron) else None
+    return descubridor.txt_motor(r) if r else RM_TXT
+
+
+def _decidir_motores() -> list:
+    """Dentro de la transacción: primero la Regla Maestra 360° de siempre, luego temprana y muestra. Una sola lectura."""
+    pats, cambios, avisados, activos = patrones_360(), [], set(), set()
+    for patron, fs in sorted(pats.items()):
+        clave = patron.split("|", 1)[1] if patron.startswith("VERT|") else None
+        origen = origen_madurez(clave) if clave else ""
+        if origen in ("manual", "pilar"):
+            if madurez_clave(clave) == "COSECHA":
+                activos.add(patron)
+            continue
+        txt = _rm360_decidir(patron, titulo_patron(patron), fs)
+        if txt:
+            cambios.append(txt)
+            avisados.add(patron)
+        if rm360_base(patron) == "COSECHA":
+            activos.add(patron)
+    medir = set() if COMB_DINERO else {"MOD|COMB_CRUZADA", "MOD|COMB_INTERNA"}
+    return cambios + descubridor.recalcular(pats, titulo_patron, activos, avisados, medir)
+
+
+def lineas_motores() -> list:
+    """Resultado con dinero real de cada motor desde la V4.5.3: aquí se ve cuál rinde de verdad."""
+    grupos = {}
+    for tabla, (llave, cuota) in {"signals": ("sig_id", "cuota_entrada"), "sombra": ("sig", "cuota"),
+                                  "flujo": ("sig", "cuota"), "combinadas": ("id", "cuota")}.items():
+        for r in v36_rows(f"SELECT c.motor, t.resultado, t.stake_usd, t.neto_usd, t.{cuota} AS cuota FROM v45_cosecha c "
+                          f"JOIN {tabla} t ON t.{llave} = c.id WHERE c.tabla = ? AND COALESCE(c.motor, '') <> '' "
+                          "AND COALESCE(t.stake_usd, 0) > 0 AND t.resultado IN ('GANADA','PERDIDA')", (tabla,)):
+            grupos.setdefault(r["motor"], []).append(r)
+    out = []
+    for motor, fs in sorted(grupos.items(), key=lambda x: -len(x[1])):
+        g, inv = sum(1 for r in fs if r["resultado"] == "GANADA"), sum(float(r["stake_usd"]) for r in fs)
+        neto = sum(float(r["neto_usd"] or 0) for r in fs)
+        out.append(f"{motor}: {g} ganadas y {len(fs) - g} diferentes · acierto {g / len(fs):.1%} (la cuota pide "
+                   f"{statistics.mean(1 / float(r['cuota']) for r in fs):.1%}) · invertido ${inv:,.2f} · neto {neto:+,.2f} USD "
+                   f"· ROI real {neto / inv:+.1%}")
+    return out or ["la cuenta de cada motor empieza con las entradas de esta versión"]
+
+
+def renta_motivo(clave: str) -> str:
+    r = descubridor.fila(clave) if descubridor else None
+    if not r:
+        return f"sub-patrón nuevo: reúne {RENTA_MIN_N} cerradas en ❄️ Invernal"
+    return f"{r['titulo']} en ❄️ Invernal: {descubridor.txt_renta(r)}"
+
+
+def motor_renta(used_tier_pct: float, clave: str, cuota):
+    """Monto de una 💵: entre el mínimo ($25 o 2.5%) y el 5%, según la muestra. (usd, pct, nivel, motivo)."""
+    if not RENTA_ON:
+        return 0.0, 0.0, "escudo", "falta la versión V4.5.3 de descubridor.py junto a main.py: solo medición"
+    if not RENTA_DINERO:
+        return 0.0, 0.0, "escudo", "RENTA_DINERO=false: el sub-patrón se mide sin dinero"
+    if clave.startswith("MOD|COMB_") and not COMB_DINERO:
+        return 0.0, 0.0, "escudo", "combinadas en medición"
+    r = descubridor.fila(clave)
+    if not r or r["estado"] != "COSECHA":
+        return 0.0, 0.0, "escudo", renta_motivo(clave)
+    br = bankroll_actual()
+    if br <= 0:
+        return 0.0, 0.0, "escudo", "bankroll en cero"
+    piso = escalera_monto("escudo") if UNIDAD_V45_ON else max(UNIDAD_MIN_USD, math.floor(br * 0.025 + 1e-9))
+    usd, nivel = float(piso), "minimo"
+    if r["motor"] == "360" and rm360_nivel_entrada(clave) == "escudo":
+        nivel = "escudo"                                    # 360°: Escudo hasta su primer acierto en vivo
+    elif escalera_escudo()[0] or bajo_el_pico():
+        nivel = "escudo"                                    # el Escudo manda sobre los tres motores
+    elif r["motor"] == "360":
+        # 360°: Nivel 1 (5%) desde su primer acierto; con CLV promedio negativo se queda en el mínimo
+        if r["clv"] is None or float(r["clv"]) >= 0:
+            propuesto = float(math.floor(br * RENTA_TOPE * freno_factor() + 1e-9))
+            if propuesto > usd:
+                usd, nivel = propuesto, "n1_360"
+    else:
+        f, _ = descubridor.fraccion(r, cuota)
+        if f is not None:
+            propuesto = float(math.floor(br * min(RENTA_TOPE, f * freno_factor()) + 1e-9))
+            if propuesto > usd:
+                usd, nivel = propuesto, "muestra"
+    if usd > br * RENTA_TOPE + 0.005:
+        return 0.0, 0.0, nivel, f"el mínimo de ${usd:,.0f} pasa el tope de {RENTA_TOPE:.0%} (${br * RENTA_TOPE:,.2f})"
+    if usd > br * (MAX_EVENT_PCT - used_tier_pct) + 0.005:
+        return 0.0, 0.0, nivel, (f"tope del {MAX_EVENT_PCT:.0%} del partido alcanzado "
+                                 f"(ya invertido {used_tier_pct:.2%} del bankroll)")
+    expuesto = exposicion_abierta_usd()
+    if expuesto + usd > br * EXPOSICION_MAX_PCT + 0.005:
+        return 0.0, 0.0, nivel, (f"tope de exposición simultánea del {EXPOSICION_MAX_PCT:.0%} alcanzado "
+                                 f"(${expuesto:,.2f} ya en juego de ${br * EXPOSICION_MAX_PCT:,.2f})")
+    return usd, usd / br, nivel, None
+
+
+def sub_invertible(clave: str) -> bool:
+    """¿Los filtros de la Cosecha dejan invertir en este sub-patrón? Lo demás se mide y se muestra como 🔬 Medición."""
+    _, liga, mer, lado, rango = clave.split("|")
+    sport = next((s for s, corto in SPORT_SHORT.items() if corto == liga), "")
+    if mer == "SPREADS" and lado == "DOG" and not SPREAD_DOG_COSECHA:
+        return False
+    if rango == "menos de 2.5%":
+        return COSECHA_ROI_MIN + (piso_offset(sport, mer.lower()) if sport else 0.0) < 0.025 - 1e-9
+    if rango == "5% o más":
+        return H2H_LIBRE_ON and sport == "basketball_ncaab" and mer == "H2H"
+    return True
+
+
+SYNC_LOCK = threading.RLock()
+
+
+def rendimiento_real(patron: str, desde_iso: str = "") -> dict:
+    """Resultado con dinero real de un carril o sub-patrón desde una fecha, leído de las jugadas cerradas."""
+    filas = []
+    if patron.startswith("VERT|"):
+        g = patron.split("|", 1)[1]
+        filas = [r for r in v36_rows(
+            "SELECT deporte, market_fam, resultado, cuota_entrada AS cuota, stake_usd, neto_usd, roi_entrada AS roi, "
+            "COALESCE(clv_pct, clv_novig_pct) AS clv FROM signals WHERE etiqueta = ? AND COALESCE(stake_usd, 0) > 0 "
+            "AND resultado IN ('GANADA','PERDIDA') AND created_utc >= ?", (ETQ_COSECHA, desde_iso or ""))
+            if grupo_de(r["deporte"], r["market_fam"]) == g]
+    else:
+        cols = {"signals": ("sig_id", "cuota_entrada", "roi_entrada", "COALESCE(t.clv_pct, t.clv_novig_pct)"),
+                "sombra": ("sig", "cuota", "roi", "t.clv_pct"), "flujo": ("sig", "cuota", "roi", "t.clv_pct"),
+                "combinadas": ("id", "cuota", "roi", "t.clv_pct")}
+        for tabla, (llave, cuota, roi, clv) in cols.items():
+            filas += v36_rows(f"SELECT t.resultado, t.{cuota} AS cuota, t.stake_usd, t.neto_usd, t.{roi} AS roi, {clv} AS clv "
+                              f"FROM v45_cosecha c JOIN {tabla} t ON t.{llave} = c.id WHERE c.tabla = ? AND c.patron = ? "
+                              "AND c.created_utc >= ? AND COALESCE(t.stake_usd, 0) > 0 "
+                              "AND t.resultado IN ('GANADA','PERDIDA')", (tabla, patron, desde_iso or ""))
+    n = len(filas)
+    prom = lambda xs: statistics.mean(xs) if xs else None
+    return {"n": n, "ganadas": sum(1 for r in filas if r["resultado"] == "GANADA"),
+            "neto": round(sum(float(r["neto_usd"] or 0) for r in filas), 2) if n else None,
+            "invertido": round(sum(float(r["stake_usd"] or 0) for r in filas), 2) if n else None,
+            "roi": prom([(float(r["cuota"]) - 1.0) if r["resultado"] == "GANADA" else -1.0 for r in filas]),
+            "pedido": prom([1.0 / float(r["cuota"]) for r in filas]),
+            "clv": prom([float(r["clv"]) for r in filas if r["clv"] is not None]),
+            "clv_entrada": prom([float(r["roi"]) for r in filas if r["roi"] is not None])}
+
+
+def sincronizar_registros():
+    """Lleva la decisión ya guardada a la vida de los patrones y a los carriles. Primero anota las jugadas cerradas y
+    después los cambios de estado. Repetirla no duplica nada: si el radar se reinicia a mitad, aquí se pone al día."""
+    with SYNC_LOCK:
+        try:
+            vida_cerrar_pendientes()
+            subs = descubridor.filas_sub()
+            estados = {r["clave"]: dict(r) for r in v36_rows("SELECT * FROM renta_estados WHERE tipo IN ('SUB','CARRIL')")}
+        except Exception as e:
+            print(f"[SINCRONÍA] lectura: {type(e).__name__}: {e}")
+            return
+        try:
+            if VIDA_ON and vida:
+                vivos, abiertos = set(vida.vivos()), {x.get("codigo") for x in vida.pendientes().values()}
+                for clave, r in estados.items():
+                    if clave.startswith("VERT|") and r["motor"] != "360":
+                        continue                                # sin su 3 de 3, la vida se sigue por sub-patrón
+                    if r["estado"] == "COSECHA" and clave not in vivos:
+                        fs = subs.get(clave) if r["tipo"] == "SUB" else _rm360_cerradas(_rm360_filas(clave))
+                        liga, mercado, angulo = _vida_partes(clave)
+                        vida.registrar_graduacion(clave, liga, mercado, angulo,
+                                                  [f["clv"] for f in (fs or []) if f["clv"] is not None],
+                                                  descubridor.txt_renta(r))
+                for clave in vivos:
+                    r = estados.get(clave)
+                    if clave.startswith("VERT|") and r and r["estado"] == "COSECHA":
+                        if r["motor"] == "360" or clave in abiertos:
+                            continue
+                        vida.registrar_hibernacion(clave, "SIGUE POR SUB-PATRÓN", "su vida continúa en cada sub-patrón")
+                    elif (r is None or r["estado"] != "COSECHA"):
+                        vida.registrar_hibernacion(clave, "RESULTADO", descubridor.txt_renta(r) if r else "sin historial reciente")
+        except Exception as e:
+            print(f"[SINCRONÍA] vida: {type(e).__name__}: {e}")
+        try:
+            if CARRILES_ON and carriles:
+                activos = set(carriles.activos())
+                for clave in activos | {k for k, r in estados.items() if r["estado"] == "COSECHA"}:
+                    r = estados.get(clave)
+                    en_cosecha = bool(r and r["estado"] == "COSECHA")
+                    det = descubridor.txt_renta(r) if r else "sin historial reciente"
+                    if en_cosecha and clave not in activos:
+                        carriles.alta(clave, titulo_patron(clave), det, doble_alineacion(clave)[0], motor_txt(clave))
+                    x = rendimiento_real(clave, carriles.desde(clave) or "")
+                    if x["n"]:
+                        carriles.actualizar(clave, x["n"], x["ganadas"], x["n"] - x["ganadas"], x["roi"], x["clv"],
+                                            x["clv_entrada"], x["neto"], x["invertido"], x["pedido"])
+                    if not en_cosecha:
+                        carriles.baja(clave, det)               # después de contar la entrada que lo cerró
+        except Exception as e:
+            print(f"[SINCRONÍA] carriles: {type(e).__name__}: {e}")
+
+
+def renta_recalcular() -> list:
+    """Vuelve a leer todo el historial y deja carriles y sub-patrones al día, en una sola transacción; con eso guardado,
+    la vida de los patrones y los registros de carriles reciben la misma decisión."""
+    try:
+        with transaccion():
+            cambios = _decidir_motores()
+    except Exception as e:
+        print(f"[RENTA] recalcular: {type(e).__name__}: {e}")
+        return []
+    sincronizar_registros()
+    return cambios
+
+
+def cierre_unificado(lote: list, ahora: str):
+    """Única función de cierre: resultados de las jugadas, combinadas, carriles y sub-patrones se guardan juntos.
+    Si algo falla no queda nada a medias. Repetirla no duplica nada: el estado siempre sale del historial.
+    Devuelve (combinadas cerradas, cambios de estado)."""
+    with transaccion():
+        for sql, prm in lote:
+            v36_exec(sql, prm)
+        n = liquidar_combinadas(ahora)
+        return n, _decidir_motores()
 
 
 def linea_doble(patron: str) -> str:
@@ -4223,13 +4571,19 @@ def txt_monto(usd: float, pct: float) -> str:
 
 def texto_escalera(nivel: str, usd: float) -> str:
     br = bankroll_actual()
+    if RENTA_ON and nivel in ("minimo", "muestra", "n1_360"):
+        razon = ("monto mínimo: crece con más muestra y CLV a favor" if nivel == "minimo"
+                 else "Nivel 1 de la Regla Maestra 360°" if nivel == "n1_360" else "monto según la muestra del sub-patrón")
+        return (f"🌾 {razon} · ${usd:,.2f} · tope {RENTA_TOPE:.0%} · en juego ${exposicion_abierta_usd():,.2f} de "
+                f"${br * EXPOSICION_MAX_PCT:,.2f} ({EXPOSICION_MAX_PCT:.0%})")
     if nivel == "escudo":
         if bajo_el_pico():
             _, pico, dd = curva_bankroll()
             razon = (f"bankroll {dd:.1%} debajo del pico ${pico:,.2f}: monto protegido hasta volver al pico · "
                      f"tope {ESCUDO_PISO_PCT:.1%}")
         else:
-            razon = f"{ESCALERA_FALLOS} fallos seguidos: ${usd:,.2f} hasta 1 acierto validado"
+            razon = (f"${usd:,.2f} hasta 1 acierto validado" if RENTA_ON else
+                     f"{ESCALERA_FALLOS} fallos seguidos: ${usd:,.2f} hasta 1 acierto validado")
         return (f"🛡️ Escalera · Escudo activo ({razon}) · ${usd:,.2f} · "
                 f"en juego ${exposicion_abierta_usd():,.2f} de ${br * EXPOSICION_MAX_PCT:,.2f} ({EXPOSICION_MAX_PCT:.0%})")
     return (f"🪜 Escalera Firme · {ESCALERA_NOMBRE.get(nivel, nivel)} ${usd:,.2f} · sube a ${escalera_monto('n2'):,.2f} / "
@@ -4308,6 +4662,7 @@ def liquidar_resultados(force: bool = False) -> int:
             if horas >= SETTLE_AFTER_H:
                 por_liga.setdefault(r["deporte"], []).append((tipo, r))
         cerradas = 0
+        lote = []                                 # V4.5.3: los resultados se guardan juntos en cierre_unificado()
         for sport, filas in por_liga.items():
             try:
                 data = api_get(f"/sports/{sport}/scores", {"daysFrom": SCORES_DAYS}, expected_cost=2)
@@ -4338,24 +4693,38 @@ def liquidar_resultados(force: bool = False) -> int:
                     stake = float(r["stake_usd"] or 0.0) * mitad
                     neto = stake * (O - 1.0) if res == "GANADA" else (-stake if res == "PERDIDA" else 0.0)
                     unidad = BANKROLL_USD * 0.01
-                    v36_exec(
+                    lote.append((
                         "UPDATE signals SET resultado = ?, marcador = ?, neto_usd = ?, neto_u = ?, settled_utc = ? WHERE sig_id = ?",
                         (res, marcador, round(neto, 2), round(neto / unidad, 3) if unidad else None, ahora, r["sig_id"]),
-                    )
+                    ))
                 elif tipo == "f":
                     O = float(r["cuota"])
                     k_ = ((O - 1.0) if res == "GANADA" else (-1.0 if res == "PERDIDA" else 0.0)) * mitad
                     st_ = float(r["stake_usd"] or 0.0)
-                    v36_exec("UPDATE flujo SET resultado = ?, neto_u = ?, neto_usd = ?, marcador = ?, settled_utc = ? "
-                             "WHERE sig = ?", (res, round(k_, 3), round(st_ * k_, 2), marcador, ahora, r["sig"]))
+                    lote.append(("UPDATE flujo SET resultado = ?, neto_u = ?, neto_usd = ?, marcador = ?, settled_utc = ? "
+                                 "WHERE sig = ?", (res, round(k_, 3), round(st_ * k_, 2), marcador, ahora, r["sig"])))
                 else:
                     O = float(r["cuota"])
                     neto_u = ((O - 1.0) if res == "GANADA" else (-1.0 if res == "PERDIDA" else 0.0)) * mitad
                     st_s = float(r["stake_usd"] or 0.0) if "stake_usd" in r.keys() else 0.0   # V4.3: 🪞 ESPEJO en 💵
-                    v36_exec("UPDATE sombra SET resultado = ?, neto_u = ?, neto_usd = ?, marcador = ?, settled_utc = ? "
-                             "WHERE sig = ?", (res, round(neto_u, 3), round(st_s * neto_u, 2), marcador, ahora, r["sig"]))
+                    lote.append(("UPDATE sombra SET resultado = ?, neto_u = ?, neto_usd = ?, marcador = ?, settled_utc = ? "
+                                 "WHERE sig = ?", (res, round(neto_u, 3), round(st_s * neto_u, 2), marcador, ahora, r["sig"])))
                 cerradas += 1
             data = evs = None                 # V3.9.9.1: suelta la respuesta de /scores apenas se procesa
+        cambios_renta, unificado = [], False
+        if RENTA_ON:
+            try:
+                n_comb, cambios_renta = cierre_unificado(lote, ahora)
+                cerradas += n_comb
+                unificado = True
+            except Exception as e:
+                print(f"[CIERRE UNIFICADO] {type(e).__name__}: {e} · se guardan los resultados uno por uno")
+        if not unificado:
+            for sql, prm in lote:
+                try:
+                    v36_exec(sql, prm)
+                except Exception as e:
+                    print(f"[LIQUIDACIÓN] guardar: {type(e).__name__}: {e}")
         if cerradas:
             print(f"[LIQUIDACIÓN] {cerradas} señales cerradas (incluye sombra).")
             CAL_CACHE["ts"] = -1e9
@@ -4363,7 +4732,8 @@ def liquidar_resultados(force: bool = False) -> int:
             revisar_freno()
         # V3.9.9: combinadas (se cierran cuando todas sus piezas tienen resultado), Escudo y Regla Maestra al instante
         try:
-            cerradas += liquidar_combinadas(ahora)
+            if not unificado:
+                cerradas += liquidar_combinadas(ahora)
         except Exception as e:
             print(f"[COMBINADAS] liquidación: {type(e).__name__}: {e}")
         ESCUDO_CACHE["ts"] = -1e9
@@ -4372,7 +4742,7 @@ def liquidar_resultados(force: bool = False) -> int:
         except Exception as e:
             print(f"[VIDA] cierre: {type(e).__name__}: {e}")
         try:
-            avisos = regla_maestra()
+            avisos = cambios_renta + regla_maestra()
             if avisos:
                 guardar_aprendizaje_extra(avisos)
                 if AVISOS_A_VOZ:
@@ -4600,7 +4970,7 @@ def construir_voz() -> str:
     aprendio = lineas_aprendizaje(solo_cambios=True)      # V3.9.9: si no hubo movimientos, no se repite lo de las 4 AM
     if aprendio:
         L += ["", "🗺️ <b>Lo que el ecosistema aprendió anoche</b> (mapa vivo, Regla Maestra y pisos)"] + [f"• {x}" for x in aprendio]
-    L += ["", f"⚖️ <b>Regla Maestra 360° · progreso</b> (sube con {RM_TXT}, hiberna con 1 fallo en Cosecha)"]
+    L += ["", f"⚖️ <b>Regla Maestra 360° · progreso</b> (sube con {RM_TXT}, {RM_BAJA_TXT})"]
     L += [f"• {x}" for x in lineas_progreso()]
     comb = lineas_combinadas()
     if comb:
@@ -5497,7 +5867,7 @@ def alertar_espejo(sport, ev, mkey, fam, otro, O2, roi2, rh_id_origen) -> bool:
     except Exception:
         return False
     patron = f"ESPEJO|{grupo_de(sport, fam)}"
-    usd, pct, nivel, motivo = motor_escalera_v44(rec.get("tier_pct_sum", 0.0), patron, roi2)
+    usd, pct, nivel, motivo = motor_escalera_v44(rec.get("tier_pct_sum", 0.0), patron, roi2, cuota=O2)
     if motivo or usd <= 0:
         print(f"[ESPEJO] sin entrada: {motivo}")
         return False
@@ -5513,7 +5883,7 @@ def alertar_espejo(sport, ev, mkey, fam, otro, O2, roi2, rh_id_origen) -> bool:
         f"🎯 <b>{etq_mercado} · {esc(otro['name'])}{esc(linea_txt)} @ {dec_a_am(O2)}</b> en Hard Rock",
         f"💵 <b>Invertir: {txt_monto(usd, pct)}</b> · COSECHA ACTIVA",
         "",
-        f"• El lado contrario de {esc(grupo_de(sport, fam))} cerró {RM_TXT} y está en 💵.",
+        f"• El lado contrario de {esc(grupo_de(sport, fam))} está en 💵 por {esc(motor_txt(patron))}.",
         f"• ROI estimado del modelo en este lado {roi2:+.1%} · {texto_escalera(nivel, usd)}",
     ] + ([f"• <b>{esc(vida_linea(patron))}</b>"] if vida_linea(patron) else []))
     enviar_disparo_hrb(linea_disparo_hrb(sport, fam, ev["away_team"], ev["home_team"], otro["name"],
@@ -6339,7 +6709,14 @@ def capae_subir_a_cosecha(job: dict, prob_e: float, p_mer: float) -> bool:
         roi_cap = float(v36_rows("SELECT roi_entrada FROM signals WHERE sig_id = ?", (job["sig"],))[0]["roi_entrada"])
     except Exception:
         roi_cap = None
-    usd, pct, nivel, motivo = motor_escalera_v44(rec.get("tier_pct_sum", 0.0), patron, roi_cap)
+    if RENTA_ON and rm360_base(patron) != "COSECHA":     # con su 3 de 3 entra como siempre; por muestra, un sub-patrón ya medido y sin neto positivo no recibe dinero
+        sk = descubridor.clave_sub(grupo_de(job["deporte"], job["fam"]), job["fam"], job["sel_name"], job.get("point"),
+                                   float(job["O"]), roi_cap)
+        fs = descubridor.fila(sk)
+        if fs and fs["estado"] == "INVERNAL" and int(fs["n"]) >= RENTA_MIN_N:
+            print(f"[CAPA E 360] {job.get('juego')}: {renta_motivo(sk)}")
+            return False
+    usd, pct, nivel, motivo = motor_escalera_v44(rec.get("tier_pct_sum", 0.0), patron, roi_cap, cuota=float(job["O"]))
     if motivo or usd <= 0:
         print(f"[CAPA E 360] sin entrada: {motivo}")
         return False
@@ -6371,7 +6748,7 @@ def capae_subir_a_cosecha(job: dict, prob_e: float, p_mer: float) -> bool:
         f"🎯 <b>{etq_mercado} · {esc(sel)} @ {job['cuota']}</b> en Hard Rock",
         f"💵 <b>Invertir: {txt_monto(usd, pct)}</b> · COSECHA ACTIVA",
         "",
-        f"• {esc(titulo)} cerró {RM_TXT} y está en 💵 · {angulo}: lectura {prob_e:.0%} vs mercado {p_mer:.0%}.",
+        f"• {esc(titulo)} está en 💵 por {esc(motor_txt(patron))} · {angulo}: lectura {prob_e:.0%} vs mercado {p_mer:.0%}.",
         f"• Pasó toda la alineación de la Cosecha (filtros, biblioteca, Llave 2 sin dato duro en contra, una entrada por partido).",
         f"• ROI estimado {job['roi']} · {texto_escalera(nivel, usd)}",
     ] + ([f"• {esc(linea_doble(patron))}"] if linea_doble(patron) else [])
@@ -6588,6 +6965,8 @@ def madurez_clave(clave: str) -> str:
         return "COSECHA"                     # V3.9.9: Pilar Base
     if RM360_ON:
         # V4.3: la vertical (lado directo) la gobierna la Regla Maestra 360°
+        if RENTA_ON:
+            return renta_estado(f"VERT|{clave}")          # V4.5.3: tiene al menos un sub-patrón en Cosecha
         return "COSECHA" if meta_get(f"rm360|VERT|{clave}") == "COSECHA" else "LABORATORIO"
     if MAPA_VIVO_ON:
         a = meta_get(f"madurez_auto|{clave}")
@@ -7137,6 +7516,8 @@ def v399_migrate():
 
 
 def modulo_estado(nombre: str) -> str:
+    if RENTA_ON:
+        return renta_estado(f"MOD|{nombre}")
     v = meta_get(f"modulo|{nombre}")
     return v if v in ("COSECHA", "LABORATORIO") else "LABORATORIO"
 
@@ -7325,7 +7706,15 @@ def _rm360_claves(patron: str):
     return f"rm360|{patron}", f"rm360_subio|{patron}"
 
 
+def rm360_base(patron: str) -> str:
+    """Estado que decide la Regla Maestra 360° (3 de 3 / 1 fallo), sin mirar los otros motores."""
+    v = meta_get(_rm360_claves(patron)[0])
+    return v if v == "COSECHA" else "LABORATORIO"
+
+
 def rm360_estado(patron: str) -> str:
+    if RENTA_ON:
+        return renta_estado(patron)
     v = meta_get(_rm360_claves(patron)[0])
     return v if v == "COSECHA" else "LABORATORIO"
 
@@ -7379,7 +7768,7 @@ def _bibno_decidir(patron: str, titulo: str, filas: list):
     clave_estado, clave_subio = _rm360_claves(patron)
     cerradas = _rm360_cerradas(filas)
     st = _stats_vertical(cerradas) if cerradas else None
-    if rm360_estado(patron) != "COSECHA":
+    if rm360_base(patron) != "COSECHA":
         if st and st[0] >= BIBNO_MUESTRA_N and st[3] > 0 and st[4] is not None and st[4] > 0 \
                 and st[6] >= BIBNO_MUESTRA_CLV_N:
             meta_set(clave_estado, "COSECHA")
@@ -7412,7 +7801,7 @@ def _comb_decidir(patron: str, titulo: str, filas: list):
     y el ROI acumulado siga positivo."""
     clave_estado, clave_subio = _rm360_claves(patron)
     cerradas = _rm360_cerradas(filas)
-    if rm360_estado(patron) != "COSECHA":
+    if rm360_base(patron) != "COSECHA":
         if _comb_valida(cerradas):
             meta_set(clave_estado, "COSECHA")
             meta_set(clave_subio, len(cerradas))
@@ -7442,7 +7831,7 @@ def _rm360_decidir(patron: str, titulo: str, filas: list):
         return _comb_decidir(patron, titulo, filas)           # V4.4: carril propio de las combinadas
     clave_estado, clave_subio = _rm360_claves(patron)
     cerradas = _rm360_cerradas(filas)
-    if rm360_estado(patron) != "COSECHA":
+    if rm360_base(patron) != "COSECHA":
         if _rm360_valida(cerradas):
             meta_set(clave_estado, "COSECHA")
             meta_set(clave_subio, len(cerradas))
@@ -7465,7 +7854,7 @@ def _rm360_decidir(patron: str, titulo: str, filas: list):
 
 def rm360_ganadas_en_vivo(patron: str) -> int:
     """Aciertos con dinero real desde que el patrón subió a 💵 (decide Escudo o Nivel 1)."""
-    if rm360_estado(patron) != "COSECHA":
+    if rm360_base(patron) != "COSECHA":
         return 0
     desde = int(meta_get(_rm360_claves(patron)[1], "0") or 0)
     return sum(1 for f in _rm360_cerradas(_rm360_filas(patron))[desde:] if f["inv"] and f["resultado"] == "GANADA")
@@ -7504,6 +7893,8 @@ def rm360_progreso_txt(patron: str) -> str:
 
 
 def titulo_patron(patron: str) -> str:
+    if patron.startswith("SUB|"):
+        return descubridor._titulo_sub(patron) if RENTA_ON else patron
     tipo, nombre = patron.split("|", 1)
     if tipo == "MOD":
         return MODULOS.get(nombre, nombre)
@@ -7531,8 +7922,8 @@ def regla_maestra() -> list:
         return []
     if RM360_ON:
         # V4.3: Regla Maestra 360° para todo el ecosistema (lo manual y los Pilares se respetan)
-        cambios = []
-        for patron, fs in sorted(patrones_360().items()):
+        cambios = renta_recalcular() if RENTA_ON else []       # V4.5.3: los tres motores se deciden juntos ahí
+        for patron, fs in ([] if RENTA_ON else sorted(patrones_360().items())):
             if patron.startswith("VERT|") and origen_madurez(patron.split("|", 1)[1]) in ("manual", "pilar"):
                 continue
             try:
@@ -7542,6 +7933,9 @@ def regla_maestra() -> list:
                 txt = None
             if txt:
                 cambios.append(txt)
+        if RENTA_ON:
+            BIBNO_CACHE["ts"] = -1e9
+            return cambios                       # V4.5.3: vida y carriles ya quedaron al día en renta_recalcular()
         pats_ = patrones_360()
         try:
             vida_reconciliar(pats_)  # V4.3.8: graduaciones e hibernaciones quedan anotadas en la vida
@@ -7594,6 +7988,9 @@ def regla_maestra() -> list:
 def _vida_partes(patron: str):
     """(liga, mercado, ángulo) de un patrón de la Regla Maestra 360°."""
     tipo, nombre = patron.split("|", 1)
+    if tipo == "SUB":                                   # V4.5.3
+        liga, mercado, lado, rango = nombre.split("|")
+        return liga, f"{mercado} {lado} · ventaja {rango}", "DIRECTO"
     if tipo in ("VERT", "ESPEJO"):
         liga, _, mercado = nombre.partition("|")
         return liga, mercado, ("OPUESTO" if tipo == "ESPEJO" else "DIRECTO")
@@ -7612,7 +8009,7 @@ def vida_linea(patron) -> str:
     if not (VIDA_ON and vida and patron):
         return ""
     try:
-        return vida.linea_tarjeta(patron)
+        return vida.linea_tarjeta(patron, _regla_vida(patron)) if RENTA_ON else vida.linea_tarjeta(patron)
     except Exception as e:
         print(f"[VIDA] línea: {type(e).__name__}: {e}")
         return ""
@@ -7623,7 +8020,8 @@ def vida_entrada(id_senal, patron, tabla, cuota_txt, ventaja, monto, liga=""):
     if not (VIDA_ON and vida and patron) or not monto or float(monto) <= 0:
         return
     try:
-        vida.registrar_entrada(id_senal, patron, tabla, cuota_txt, ventaja, monto, liga)
+        vida.registrar_entrada(id_senal, patron, tabla, cuota_txt, ventaja, monto, liga,
+                               **({"motor": motor_txt(patron)} if RENTA_ON else {}))
     except Exception as e:
         print(f"[VIDA] entrada: {type(e).__name__}: {e}")
 
@@ -7643,6 +8041,15 @@ def vida_reconciliar(pats: dict):
             vida.registrar_hibernacion(patron)
 
 
+def _regla_vida(codigo):
+    r = descubridor.fila(codigo) if codigo else None
+    if not r or not r["n"]:
+        return None
+    return {"cosecha": r["estado"] == "COSECHA", "neto_usd": r["neto_usd"], "acierto": r["ganadas"] / r["n"],
+            "pedido": r["requerido"], "clv": r["clv"], "ganadas": r["ganadas"], "n": r["n"],
+            "motor": descubridor.txt_motor(r) if r["estado"] == "COSECHA" else ""}
+
+
 def vida_cerrar_pendientes() -> int:
     """Cierra en la vida cada entrada 💵 ya liquidada (señales, espejos, Flujo, Competidor B y combinadas)."""
     if not (VIDA_ON and vida):
@@ -7659,6 +8066,9 @@ def vida_cerrar_pendientes() -> int:
             continue
         r = filas[0]
         res = r["resultado"]
+        if RENTA_ON and tabla == "signals" and r["etiqueta"] and r["etiqueta"] != ETQ_COSECHA:
+            vida.anular_entrada(id_senal)            # V4.5.3: la Llave 2 la frenó, no llevó dinero
+            continue
         if res is None:
             continue
         palabra = {"GANADA": "GANADA", "PERDIDA": "DIFERENTE"}.get(res, res)
@@ -7695,7 +8105,8 @@ def vida_cerrar_pendientes() -> int:
                 pass
         ganancia = float(r["neto_usd"] or 0.0) if "neto_usd" in keys else 0.0
         try:
-            vida.cerrar_entrada(id_senal, palabra, ganancia, clv, cuota_cierre, marcador or "", clv_op, capa_e)
+            vida.cerrar_entrada(id_senal, palabra, ganancia, clv, cuota_cierre, marcador or "", clv_op, capa_e,
+                                **({"regla": _regla_vida(info.get("codigo"))} if RENTA_ON else {}))
             n += 1
         except Exception as e:
             print(f"[VIDA] cerrar {id_senal}: {type(e).__name__}: {e}")
@@ -7805,6 +8216,8 @@ def lineas_progreso(maximo: int = 12) -> list:
                 esc_txt = "Nivel 1" if rm360_nivel_entrada(patron) == "n1" else "Escudo"
                 if doble_alineacion(patron)[0]:
                     esc_txt += " · ⚡ Doble Alineación"   # V4.4
+                if RENTA_ON:
+                    esc_txt += f" · abre {motor_txt(patron)}"
                 txt = f"💵 <b>{esc(titulo_patron(patron))}</b> · en Cosecha · escalón {esc_txt} · últimas: {marcas or '—'}"
             else:
                 txt = (f"🔍 <b>{esc(titulo_patron(patron))}</b> · {rm360_progreso_txt(patron)} · últimas: "
@@ -7812,6 +8225,8 @@ def lineas_progreso(maximo: int = 12) -> list:
             items.append((0 if estado == "COSECHA" else 1, -_rm360_racha(fs), -len(cerr), txt))
         for it in sorted(items)[:maximo + len(MODULOS)]:
             L.append(it[3])
+        if RENTA_ON:
+            L += [esc(x) for x in descubridor.lineas_renta(maximo, con_obs=False) if " Carril " not in x]
         return L
     try:
         filas = v36_rows("SELECT deporte, market_fam, cuota_entrada, resultado, commence_utc, "
@@ -7913,7 +8328,7 @@ def registrar_flujo(sport, ev, mkey, fam, o, O, p_est, roi, dp, source, stake_f,
     nivel_f = "n1"
     if not motivo_filtro:
         if RM360_ON:   # V4.3: Escudo en su primera entrada, Nivel 1 desde su primer acierto
-            usd, pct, nivel_f, motivo_monto = motor_escalera_v44(usado, patron_f, roi)
+            usd, pct, nivel_f, motivo_monto = motor_escalera_v44(usado, patron_f, roi, cuota=O)
             plano = nivel_f == "escudo"
         else:
             usd, pct, plano, motivo_monto = motor_capital("micro", usado, stake_f, O, cosecha=True)
@@ -8015,7 +8430,7 @@ def registrar_underdog(sport, ev, mkey, fam, o, O, p_est, roi, source, now_utc, 
     rec = EVENT_ALERTS.get(ev["id"]) or {}
     usado = rec.get("tier_pct_sum", 0.0)
     if not motivo_filtro:
-        usd, pct, nivel_d, motivo_monto = motor_escalera_v44(usado, "MOD|DOG", roi)
+        usd, pct, nivel_d, motivo_monto = motor_escalera_v44(usado, "MOD|DOG", roi, cuota=O)
         plano = nivel_d == "escudo"
         if motivo_monto or usd <= 0:
             motivo_filtro = motivo_monto or "sin monto para invertir"
@@ -8038,7 +8453,7 @@ def registrar_underdog(sport, ev, mkey, fam, o, O, p_est, roi, source, now_utc, 
         f"💵 <b>Invertir: {txt_monto(usd, pct)}</b>",
         "",
         f"• Underdog moderado con ventaja de precio: ROI estimado {roi:+.1%} frente al precio justo ({esc(source)})",
-        f"• {RM_TXT} · biblioteca quirúrgica sin datos duros en contra · una entrada por partido",
+        f"• En 💵 por {esc(motor_txt('MOD|DOG'))} · biblioteca quirúrgica sin datos duros en contra · una entrada por partido",
         f"• {texto_escudo()}" + (f" · 🛡️ bajo el pico: tope {ESCUDO_PISO_PCT:.1%}" if bajo_el_pico() else ""),
     ] + ([f"• <b>{esc(vida_linea('MOD|DOG'))}</b>"] if vida_linea("MOD|DOG") else []))
     enviar_disparo_hrb(linea_disparo_hrb(sport, fam, ev["away_team"], ev["home_team"], o["name"],
@@ -8156,7 +8571,7 @@ def alertar_combinada(cid, tipo, detalle, cuota, p, roi, primer):
     _, _, kelly = calc_metrics_and_kelly(p, cuota, 0.0, 1.0, roi_floor=0.0)
     if RM360_ON:   # V4.3: escalón según su patrón
         usd, pct, _, motivo = motor_escalera_v44(0.0, "MOD|COMB_CRUZADA" if tipo == "CRUZADA"
-                                                 else "MOD|COMB_INTERNA", roi)
+                                                 else "MOD|COMB_INTERNA", roi, cuota=cuota)
     else:
         usd, pct, plano, motivo = motor_capital("micro", 0.0, kelly, cuota, cosecha=True)
     if motivo or usd <= 0:
@@ -8368,6 +8783,24 @@ except Exception as _e_desc:
     descubridor = None
     print(f"[DESCUBRIDOR] módulo no disponible: {type(_e_desc).__name__}: {_e_desc}")
 
+def _por_deporte(texto: str) -> dict:
+    out = {}
+    for x in texto.split(","):
+        k, _, n = x.partition(":")
+        if k.strip() and n.strip().isdigit():
+            out[k.strip().upper()] = int(n)
+    return out
+
+
+RENTA_ON = bool(RENTA_PEDIDA and RM360_ON and REGLA_MAESTRA_ON and V45_ON and descubridor
+                and getattr(descubridor, "VERSION", "") == VERSION_RADAR)
+if RENTA_ON:
+    descubridor.configurar_renta(min_n=RENTA_MIN_N, min_bibno=max(BIBNO_MUESTRA_N, RENTA_MIN_N), k=RENTA_K,
+                                 tope=RENTA_TOPE, clv_n=RENTA_CLV_N, unidad=UNIDAD_MIN_USD, invertible=sub_invertible,
+                                 min_deporte=_por_deporte(RENTA_MIN_DEPORTE), temprana_n=TEMPRANA_N,
+                                 temprana_on=TEMPRANA_ON, dias=TEMPRANA_DIAS,
+                                 dias_deporte=_por_deporte(TEMPRANA_DIAS_DEPORTE))
+
 V45_STATE = {"ultimo_rapido": -1e9}
 V45_TABLAS = ("signals", "sombra", "flujo", "combinadas")
 
@@ -8375,6 +8808,8 @@ V45_TABLAS = ("signals", "sombra", "flujo", "combinadas")
 def v45_migrate():
     v36_exec("CREATE TABLE IF NOT EXISTS v45_cosecha (id TEXT, tabla TEXT, patron TEXT, monto REAL, created_utc TEXT, "
              "PRIMARY KEY (id, tabla))")
+    if "motor" not in {r["name"] for r in v36_rows("PRAGMA table_info(v45_cosecha)")}:
+        v36_exec("ALTER TABLE v45_cosecha ADD COLUMN motor TEXT")          # V4.5.3
     v36_exec("CREATE TABLE IF NOT EXISTS v45_cierres (id TEXT, tabla TEXT, ts TEXT, PRIMARY KEY (id, tabla))")
     if meta_get("v45_cierres_inicio") is None:
         # Solo se reportan los cierres desde el despliegue de la V4.5 (nada de historia vieja de golpe)
@@ -8384,6 +8819,8 @@ def v45_migrate():
                                ETQ_COSECHA, dias=DESC_DIAS, ctx_max=DESC_CTX_MAX, n_confirma=RM360_N,
                                clv_min=RM360_CLV_MIN)
         descubridor.migrar()
+        if RENTA_ON:
+            descubridor.migrar_renta()
 
 
 def v45_registrar_cosecha(id_senal, tabla, patron, monto):
@@ -8391,8 +8828,9 @@ def v45_registrar_cosecha(id_senal, tabla, patron, monto):
     if not V45_ON or not id_senal or not monto or float(monto) <= 0:
         return
     try:
-        v36_exec("INSERT OR IGNORE INTO v45_cosecha (id, tabla, patron, monto, created_utc) VALUES (?,?,?,?,?)",
-                 (str(id_senal), tabla, patron or "", float(monto), datetime.now(timezone.utc).isoformat(timespec="seconds")))
+        v36_exec("INSERT OR IGNORE INTO v45_cosecha (id, tabla, patron, monto, created_utc, motor) VALUES (?,?,?,?,?,?)",
+                 (str(id_senal), tabla, patron or "", float(monto), datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                  motor_txt(patron) if RENTA_ON else ""))
     except Exception as e:
         print(f"[CIERRE V4.5] registro: {type(e).__name__}: {e}")
 
@@ -8503,7 +8941,7 @@ def _v45_estado_patron(patron: str):
     """(sigue_en_cosecha, título, detalle del carril)."""
     if patron.startswith("DESC|"):
         clave = patron.split("|", 1)[1]
-        ok = bool(descubridor and descubridor.en_cosecha(clave))
+        ok = bool(descubridor and not RENTA_ON and descubridor.en_cosecha(clave))
         titulo = clave
         try:
             f = v36_rows("SELECT titulo, conf_txt FROM desc_patrones WHERE clave = ?", (clave,))
@@ -8513,6 +8951,11 @@ def _v45_estado_patron(patron: str):
             pass
         return ok, f"🔭 {titulo}", "patrón descubierto por el disco"
     try:
+        if RENTA_ON:
+            r = descubridor.fila(patron)
+            return (bool(r and r["estado"] == "COSECHA"), r["titulo"] if r else patron,
+                    (f"abre {motor_txt(patron)} · " if r and r["estado"] == "COSECHA" else "")
+                    + descubridor.txt_renta(r) if r else "todavía sin cerradas")
         ok = rm360_estado(patron) == "COSECHA"
         titulo = titulo_patron(patron)
         filas = _rm360_filas(patron)
@@ -8576,6 +9019,15 @@ def v45_reportar_cierres() -> int:
             patron = _v45_patron(tabla, r)
             ok, titulo, det = _v45_estado_patron(patron)
             estados.append((ok, titulo, det))
+            if RENTA_ON and tabla == "signals" and patron.startswith("VERT|"):
+                try:
+                    v = v36_rows("SELECT COALESCE(roi_original, roi_entrada) AS roi FROM signals WHERE sig_id = ?", (r["id"],))
+                    estados.append(_v45_estado_patron(descubridor.clave_sub(
+                        grupo_de(r["deporte"], fam), fam, r["seleccion"], r["linea"], float(r["cuota"]), v[0]["roi"])))
+                except Exception as e:
+                    print(f"[CIERRE] sub-patrón: {type(e).__name__}: {e}")
+            if RENTA_ON and patron.startswith("SUB|"):
+                estados.append(_v45_estado_patron("VERT|" + "|".join(patron.split("|")[1:3])))
         for ok, titulo, det in dict(((t, (o, t, d)) for o, t, d in estados)).values():
             if ok:
                 L.append(f"💵 <b>Cosecha Activa:</b> {esc(titulo)} sigue en Cosecha · {esc(det)}")
@@ -8609,7 +9061,9 @@ def v45_bucle_descubridor():
     STOP.wait(120)
     while not STOP.is_set():
         try:
-            for c in descubridor.analizar():
+            if RENTA_ON:
+                descubridor.llenar_contexto_historial()
+            for c in (renta_recalcular() if RENTA_ON else descubridor.analizar()):
                 v45_a_voz(c)
         except Exception as e:
             print(f"[DESCUBRIDOR] {type(e).__name__}: {e}")
@@ -8659,12 +9113,16 @@ def v45_propuestas() -> list:
                  f"en el disco.")
     if descubridor:
         try:
-            conf = v36_rows("SELECT titulo FROM desc_patrones WHERE fase = 'CONFIRMADO'")
+            conf = [] if RENTA_ON else v36_rows("SELECT titulo FROM desc_patrones WHERE fase = 'CONFIRMADO'")
             for f in conf[:5]:
                 P.append(f"💵 {f['titulo']}: confirmado en partidos nuevos; sus señales llegan como Cosecha.")
         except Exception:
             pass
     br, pico, dd = curva_bankroll()
+    if RENTA_ON:
+        P.append(f"Monto por entrada: de ${escalera_monto('escudo'):,.0f} a ${math.floor(br * RENTA_TOPE):,.0f} sobre "
+                 f"${br:,.2f}, según la muestra y el CLV de cada sub-patrón.")
+        return P
     P.append(f"Unidad del día: ${escalera_monto('escudo'):,.0f} → ${escalera_monto('n1'):,.0f} → "
              f"${escalera_monto('n2'):,.0f} → ${escalera_monto('n3'):,.0f} sobre ${br:,.2f} (sube sola con el bankroll).")
     return P
@@ -8681,8 +9139,10 @@ def v45_voz(momento: str, vaciar: bool = True) -> str:
         L += [f"• {x}" for x in pend[-25:]]
     if descubridor:
         try:
-            L.append("🔭 <b>Anticipación y patrones descubiertos</b> (sin monto hasta confirmar en partidos nuevos)")
-            L += [f"• {esc(x)}" for x in (descubridor.lineas_voz(10) or ["todavía sin patrones"])]
+            L.append("🌾 <b>Los tres motores</b> (3 de 3 · 360°, detección temprana y muestra)" if RENTA_ON else
+                     "🔭 <b>Anticipación y patrones descubiertos</b> (sin monto hasta confirmar en partidos nuevos)")
+            L += [f"• {esc(x)}" for x in ((descubridor.lineas_renta() if RENTA_ON else descubridor.lineas_voz(10))
+                                          or ["todavía sin patrones"])]
             ctx = descubridor.resumen_contexto()
             if ctx:
                 L.append("📅 <b>Contexto ESPN</b> (viene de derrota · back-to-back)")
@@ -8758,6 +9218,12 @@ def manejar_comando(texto: str):
         send_telegram(cambiar_madurez(texto, "COSECHA"))
     elif cmd in ("/laboratorio", "/invernal"):
         send_telegram(cambiar_madurez(texto, "LABORATORIO"))
+    elif cmd == "/motores":                # V4.5.3
+        liquidar_resultados(force=True)
+        enviar_largo("⚙️ <b>RESULTADO REAL DE CADA MOTOR</b>\n" + "\n".join(f"• {esc(x)}" for x in lineas_motores()))
+    elif cmd == "/rentabilidad" or (cmd == "/anticipacion" and RENTA_ON):       # V4.5.3
+        enviar_largo("🌾 <b>RENTABILIDAD POR SUB-PATRÓN</b>\n" + ("\n".join(f"• {esc(x)}" for x in descubridor.lineas_renta(20))
+                     if RENTA_ON else "La Cosecha por sub-patrón no está activa."))
     elif cmd == "/anticipacion":           # V4.5
         enviar_largo("🔭 <b>ANTICIPACIÓN · Descubridor abierto</b> (sin monto hasta confirmar en partidos nuevos)\n"
                      + "\n".join(f"• {esc(x)}" for x in ((descubridor.lineas_voz(25) if descubridor else [])
@@ -8778,7 +9244,7 @@ def manejar_comando(texto: str):
     elif cmd == "/balance":
         enviar_largo(balance_4am())
     elif cmd == "/regla":
-        enviar_largo(f"⚖️ <b>REGLA MAESTRA 360° · progreso</b> (sube con {RM_TXT}, hiberna con 1 fallo en Cosecha · "
+        enviar_largo(f"⚖️ <b>REGLA MAESTRA 360° · progreso</b> (sube con {RM_TXT}, {RM_BAJA_TXT} · "
                      f"Ecosistema A y 🐺 Competidor B compiten con la misma regla)\n"
                      + "\n".join(f"• {x}" for x in lineas_progreso(20)))
     elif cmd == "/combinadas":
@@ -8817,6 +9283,8 @@ def manejar_comando(texto: str):
                       "/balance — balance integral del ecosistema (el mismo de las 4 AM)\n"
                       "/silencio on|off — Invernal silencioso (solo llega la 💵 Cosecha)\n"
                       f"/regla — progreso de cada patrón hacia {RM_TXT} (Regla Maestra 360°, incluye 🐺 Competidor B)\n"
+                      "/motores — resultado con dinero real de cada motor\n"
+                      "/rentabilidad — cada sub-patrón con su neto en USD y su estado\n"
                       "/combinadas — récord de las combinadas · /escudo — estado del Escudo de Ganancias")
 
 
@@ -8855,6 +9323,13 @@ def tareas_fondo():
         hoy = local.strftime("%Y-%m-%d")
         if local.hour >= CIERRE_HOUR_ET and meta_get("ultimo_cierre") != hoy:
             meta_set("ultimo_cierre", hoy)
+            try:
+                res_resp = respaldar_disco(f"diario_{hoy}.db")
+                print(f"[RESPALDO] {res_resp}")
+                if res_resp.startswith("⚠️"):
+                    v45_a_voz(res_resp)
+            except Exception as e:
+                print(f"[RESPALDO] {type(e).__name__}: {e}")
             liquidar_resultados(force=True)
             _, _, pisos = donde_empieza_la_cosecha()
             PISOS_DIA.clear()
@@ -9149,6 +9624,11 @@ def monitored_wait(seconds: int):
 def scanner_loop():
     global API_BLOCK_UNTIL
     API_BLOCK_UNTIL = 0.0
+    try:
+        txt_respaldo = respaldar_disco("antes_de_V4.5.3.db")      # V4.5.3: primero la copia, después cualquier cambio
+    except Exception as e:
+        txt_respaldo = f"⚠️ el respaldo no se completó ({type(e).__name__}: {e})"
+    print(f"[RESPALDO] {txt_respaldo}")
     init_db()
     try:
         v36_migrate()
@@ -9185,7 +9665,7 @@ def scanner_loop():
     if V45_ON and DESC_ON and descubridor:
         threading.Thread(target=v45_bucle_descubridor, daemon=True, name="descubridor").start()   # V4.5
     mode_now, _ = get_schedule_profile(datetime.now(timezone.utc))
-    enviar_largo(   # V4.3.8: el saludo de arranque se divide solo en bloques de hasta 3,800 caracteres
+    saludo = (   # V4.3.8: el saludo de arranque se divide solo en bloques de hasta 3,800 caracteres
         f"🚀 <b>Real Harvest Radar V4.5 ÉLITE</b> activo · 🌾 La voz del radar\n"
         f"🌾 V4.5: de día solo 💵 Cosecha + CIERRE DE PARTIDO · ❄️ Invernal · 🔭 Descubridor "
         f"<b>{'ACTIVO' if (DESC_ON and descubridor) else 'NO DISPONIBLE'}</b> · Pinnacle + Circa · doble de-vig · "
@@ -9246,6 +9726,22 @@ def scanner_loop():
         f"📰 Capa N (noticias antes de la biblioteca): <b>{'ON' if (NOTICIAS_PREVIAS_ON and FUENTES is not None) else 'OFF'}</b>\n"
         f"Escalones: 🌱 <b>{MIN_ROI:.1%}</b> | 🌾 <b>{BASE_ROI:.1%}</b> | ⚡ <b>{HIGH_ROI:.0%}</b> | 🔥 <b>{ELITE_ROI:.0%}+</b> | Tope guía: <b>{MAX_STAKE_PCT:.0%}</b> / partido <b>{MAX_EVENT_PCT:.0%}</b>"
     )
+    if RENTA_PEDIDA:
+        # V4.5.3: fuera del saludo las líneas de la escalera anterior ($75 y $100), que hoy tiene tope de 5%
+        fuera = ("🚀", "🌾 V4.5", "⚡ Escalera", "🪜", "Bankroll:")
+        saludo = "\n".join([
+            "🚀 <b>Real Harvest Radar V4.5.3 ÉLITE</b> activo · 🌾 tres motores en paralelo",
+            f"🌾 Motores: <b>{'ACTIVOS' if RENTA_ON else 'EN PAUSA: falta el descubridor.py V4.5.3 (sin dinero)'}</b>"
+            f" · dinero <b>{'ON' if (RENTA_ON and RENTA_DINERO) else 'OFF'}</b> · 1) 3 de 3 + 360° · "
+            f"2) detección temprana {TEMPRANA_N} de {TEMPRANA_N} ({'ON' if TEMPRANA_ON else 'OFF'}) · 3) muestra de {RENTA_MIN_N}+ con "
+            f"neto en USD positivo (deportes semanales 10+)",
+            f"💰 Monto: de ${escalera_monto('escudo'):,.0f} a {RENTA_TOPE:.0%} · bankroll <b>${bankroll_actual():,.2f}</b> · "
+            f"CLV promedio negativo → monto mínimo · combinadas {'con dinero' if COMB_DINERO else 'en medición'}",
+            f"🔗 Archivos V{VERSION_RADAR}: " + " · ".join(f"{n} {'✅' if ok_ else 'EN ESPERA de esta versión'}" for n, ok_ in (
+                ("main", True), ("descubridor", RENTA_ON), ("carriles", bool(carriles)), ("vida_patrones", bool(vida)))),
+            f"💾 Disco: {esc(txt_respaldo)} · /motores · /rentabilidad · /carriles · /vida",
+        ] + [x for x in saludo.split("\n") if not x.startswith(fuera)])
+    enviar_largo(saludo)
     quota_alerted = {"sent": False}
     while not STOP.is_set():
         heartbeat()
