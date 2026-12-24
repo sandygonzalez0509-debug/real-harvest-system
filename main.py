@@ -1,6 +1,20 @@
 """
-V4.5.3 ÉLITE (23 dic 2026) — 🌾 COSECHA POR SUB-PATRÓN (decisión de Sandy), sobre la V4.5.
-0) V4.5.3 · TRES MOTORES EN PARALELO (decisión de Sandy); cualquiera abre la Cosecha:
+V4.5.5 ÉLITE (23 dic 2026) — 🌾 COSECHA POR SUB-PATRÓN (decisión de Sandy), sobre la V4.5.
+000) V4.5.5 · MODO SUPERPROACTIVO 360° (decisión de Sandy):
+   · FILTROS PUROS y COMBINACIONES entran como motores propios. Arrancan en medición y se activan con un mensaje:
+     /motor filtros on · /motor combinaciones on (o FILTROS_DINERO / COMBINACIONES_DINERO = true en Render).
+   · Cada señal guarda qué motores la habrían abierto. /motores compara todos con la misma vara, con dinero y sin él.
+   · PULSO (/pulso): últimos 7 días de cada mercado contra los anteriores. Un mercado "en ajuste" invierte solo el mínimo.
+   · El freno propio mira las últimas MOTOR_FRENO_N entradas con dinero, y el motor vuelve solo cuando sus últimas
+     MOTOR_FRENO_N señales medidas después de la pausa quedan en positivo.
+   · La Voz propone qué motor conviene encender o dejar en medición, con los números a la vista.
+00) DESCUBRIMIENTO LIBRE Y VENTANA INTERMEDIA (decisión de Sandy), con dinero desde el arranque y monto mínimo:
+   · LIBRE: cualquier condición del disco (franja, día, cuota, movimiento de Pinnacle, contexto ESPN, clima) que resulte
+     rentable. Sin cantidad fija: pide que la suerte sola lo explique como mucho 1 vez de cada 10 (LIBRE_AZAR=0.10).
+   · INTERMEDIA: sub-patrón con 4+ cerradas y neto positivo que aún no completa su muestra.
+   · Cada uno de estos dos motores se vigila a sí mismo: con MOTOR_FRENO_N (20) entradas cerradas con dinero y neto
+     negativo pasa solo a medición. /motor libre on lo reactiva y empieza su cuenta de nuevo.
+0) Los tres motores de la V4.5.3 siguen igual; cualquiera abre la Cosecha:
    · 3 DE 3 + REGLA MAESTRA 360°: el núcleo, con su regla de siempre (sube con 3 de 3, hiberna con 1 fallo). Los carriles
      que hoy están en Cosecha en tu disco siguen en Cosecha.
    · TEMPRANA: 2 ganadas seguidas con CLV a favor en un sub-patrón, según el ritmo de cada deporte. Monto mínimo.
@@ -444,9 +458,9 @@ DESC_ON = os.getenv("DESCUBRIDOR", "true").lower() == "true"
 DESC_CADA_MIN = int(os.getenv("DESC_CADA_MIN", "20"))
 DESC_DIAS = int(os.getenv("DESC_DIAS", "45"))
 DESC_CTX_MAX = int(os.getenv("DESC_CTX_MAX", "60"))                       # contextos ESPN nuevos por pasada
-# V4.5.3 · 🌾 Cosecha por sub-patrón (decisión de Sandy, 23 dic)
+# V4.5.5 · 🌾 Cosecha por sub-patrón (decisión de Sandy, 23 dic)
 RENTA_PEDIDA = os.getenv("RENTA", "true").lower() == "true"
-RENTA_ON = False                                                          # se activa al cargar descubridor.py (V4.5.3)
+RENTA_ON = False                                                          # se activa al cargar descubridor.py (V4.5.5)
 RENTA_DINERO = os.getenv("RENTA_DINERO", "true").lower() == "true"        # false: mide y decide, sin poner dinero
 RENTA_MIN_N = int(os.getenv("RENTA_MIN_N", "15"))                         # cerradas mínimas del sub-patrón
 RENTA_MIN_DEPORTE = os.getenv("RENTA_MIN_DEPORTE", "NFL:10,NCAAF:10,EPL:10,LALIGA:10,SERIEA:10,UCL:10")  # juegan por semana
@@ -454,13 +468,19 @@ TEMPRANA_ON = os.getenv("TEMPRANA", "true").lower() == "true"             # moto
 TEMPRANA_N = max(2, int(os.getenv("TEMPRANA_N", "2")))                    # ganadas seguidas con CLV a favor
 TEMPRANA_DIAS = int(os.getenv("TEMPRANA_DIAS", "3"))                      # vigencia en deportes de juego diario
 TEMPRANA_DIAS_DEPORTE = os.getenv("TEMPRANA_DIAS_DEPORTE", "NFL:10,NCAAF:10,EPL:10,LALIGA:10,SERIEA:10,UCL:16")
+LIBRE_ON = os.getenv("LIBRE", "true").lower() == "true"                    # descubrimiento libre
+LIBRE_AZAR = min(0.5, float(os.getenv("LIBRE_AZAR", "0.10")))             # cuánto puede explicar la suerte sola
+INTER_N = int(os.getenv("INTER_N", "4"))                                  # ventana intermedia (0 = apagada)
+FILTROS_DINERO = os.getenv("FILTROS_DINERO", "false").lower() == "true"             # motor de filtros puros
+COMBINACIONES_DINERO = os.getenv("COMBINACIONES_DINERO", "false").lower() == "true"  # motor de pares de condiciones
+MOTOR_FRENO_N = int(os.getenv("MOTOR_FRENO_N", "20"))                     # 0 = sin freno propio
 RENTA_K = float(os.getenv("RENTA_K", "40"))                               # peso de la cuota frente a la muestra
 RENTA_TOPE = min(0.05, float(os.getenv("RENTA_TOPE", "0.05")))            # tope por entrada, nunca más de 5%
 RENTA_CLV_N = int(os.getenv("RENTA_CLV_N", "5"))                          # cierres con CLV para dejar crecer el monto
 COMB_DINERO = os.getenv("COMB_DINERO", "false").lower() == "true"         # combinadas: solo medición
 RESPALDOS_MAX = int(os.getenv("RESPALDOS_MAX", "3"))
 RM_BAJA_TXT = "hiberna con 1 fallo en Cosecha"
-VERSION_RADAR = "4.5.3"
+VERSION_RADAR = "4.5.5"
 PLAN_CREDITOS = int(os.getenv("PLAN_CREDITOS", "5000000"))
 LIGERA_INI_ET = float(os.getenv("LIGERA_INI_ET", "1"))
 LIGERA_FIN_ET = float(os.getenv("LIGERA_FIN_ET", "9"))
@@ -2330,13 +2350,24 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
             # V3.6 + V3.9.3: etiqueta 💵/🔍 con las reglas del perfil, monto con tope firme por partido
             etiqueta, motivo_etq = decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport, roi_cal, o.get("point"),
                                                     edad=age_t)
-            # V4.5.3 · 🌾 el dinero lo abre el sub-patrón (lado + rango de ventaja), no la vertical completa
+            # V4.5.5 · 🌾 el dinero lo abre el sub-patrón (lado + rango de ventaja), no la vertical completa
             sub_clave = (descubridor.clave_sub(grupo_de(sport, fam), fam, o["name"], o.get("point"), O, roi)
                          if (RENTA_ON and not is_period) else None)
-            vert_360 = bool(sub_clave) and renta_360(sport, fam)     # V4.5.3: el 3 de 3 del carril abre como siempre
+            libre, motores_teo = None, set()
+            tags_r = {"clima": clima_partido(sport, ev)} if (RENTA_ON and not es_actualizacion) else {}
+            vert_360 = bool(sub_clave) and renta_360(sport, fam)     # el 3 de 3 del carril abre como siempre
+            if sub_clave and not es_actualizacion and not biblioteca_no and (
+                    etiqueta == ETQ_COSECHA or decidir_etiqueta(mkey, fam, O, roi, source, alt_delta, categoria, sport, roi_cal,
+                                                                o.get("point"), edad=age_t, gate_vertical=False)[0] == ETQ_COSECHA):
+                # V4.5.5: todos los motores opinan sobre la señal que pasa tus filtros, tengan dinero o no
+                libre, motores_teo = abrir_por_motores(sport, fam, o, O, juego_str, ev["commence_time"], source, alt_delta,
+                                                       {**capa_a, **tags_r}, sub_clave, vert_360)
             if sub_clave and etiqueta == ETQ_COSECHA and not es_actualizacion and not vert_360 \
                     and renta_estado(sub_clave) != "COSECHA":
-                etiqueta, motivo_etq = ETQ_CALIB, f"vertical {grupo_de(sport, fam)} · {renta_motivo(sub_clave)}"
+                if not libre:
+                    etiqueta, motivo_etq = ETQ_CALIB, f"vertical {grupo_de(sport, fam)} · {renta_motivo(sub_clave)}"
+                else:
+                    motivo_etq = f"🔭 {motor_txt(libre)}: {titulo_patron(libre)}"
             # V3.9.5 (mejora 2): una sola entrada 💵 por partido; 🔀 GIRO y 📌 CORRELACIÓN
             conflicto_tipo, conflicto_txt = None, None
             if not es_actualizacion:
@@ -2437,7 +2468,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                         patron = desc_patron            # V4.5: escalón del patrón descubierto (entra en Escudo)
                     # V4.4: ⚡ Doble Alineación del carril + ventaja de entrada de esta señal deciden el escalón
                     stake_usd, stake_tier_pct, nivel_esc, motivo_motor = motor_escalera_v44(
-                        used_tier, patron, roi, cuota=O, sub=None if (regla_bibno or vert_360) else sub_clave)
+                        used_tier, patron, roi, cuota=O, sub=None if (regla_bibno or vert_360) else (libre or sub_clave))
                 if motivo_motor:
                     etiqueta, motivo_etq = ETQ_CALIB, motivo_motor
                     stake_usd, stake_tier_pct, nivel_esc = 0.0, 0.0, None
@@ -2567,7 +2598,7 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                 motivo_txt = motivo_etq
             bloque_7 = []
             # V4.3.8 · 🌱 patrón que habilitó esta 💵 (para su línea de CLV y su vida en Telegram)
-            patron_vida = ((desc_patron or ("MOD|BIBNO" if regla_bibno else (None if vert_360 else sub_clave) or f"VERT|{grupo_de(sport, fam)}"))
+            patron_vida = ((desc_patron or ("MOD|BIBNO" if regla_bibno else (None if vert_360 else (libre or sub_clave)) or f"VERT|{grupo_de(sport, fam)}"))
                            if (etiqueta == ETQ_COSECHA and not es_actualizacion) else None)
             linea_vida = vida_linea(patron_vida)
             if es_actualizacion:
@@ -2639,6 +2670,8 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                         ev_rec["tier_pct_sum"] = ev_rec.get("tier_pct_sum", 0.0) + stake_tier_pct
                 SIG_RHID[sig] = rh_id
                 STATE["alerts_sent"] += 1
+                if message_id and libre and patron_vida == libre and etiqueta == ETQ_COSECHA:
+                    abrir_registro_libre(libre)
                 if message_id and patron_vida:
                     vida_entrada(sig, patron_vida, "signals", cuota_am, roi, stake_usd, liga_corta(sport))
                 if alt_delta > 0:
@@ -2684,6 +2717,10 @@ def scan_event(sport: str, ev: dict, now_utc: datetime, cycle_hits: list):
                         print(f"[V3.6] registro: {type(e).__name__}: {e}")
                     agendar_cita("s", sig, sport, ev["id"], ev["commence_time"], mkey, fam, o["name"], o.get("point"), O)
                     guardar_etiquetas(sig, "A", capa_a)
+                    if motores_teo and not fuerza_lab:
+                        v36_exec("UPDATE signals SET motores_teo = ? WHERE sig_id = ?", (",".join(sorted(motores_teo)), sig))
+                    if tags_r.get("clima"):
+                        guardar_etiquetas(sig, "R", tags_r)
                     if alt_tope:
                         try:
                             v36_exec("UPDATE signals SET alt_tope_micro = 1 WHERE sig_id = ?", (sig,))
@@ -2804,7 +2841,7 @@ _TX = threading.local()
 
 @contextlib.contextmanager
 def transaccion():
-    """V4.5.3: todo lo que este hilo lea o escriba adentro con v36_rows / v36_exec va en una sola transacción."""
+    """V4.5.5: todo lo que este hilo lea o escriba adentro con v36_rows / v36_exec va en una sola transacción."""
     with DB_LOCK:
         conn = _db()
         try:
@@ -2821,7 +2858,7 @@ def transaccion():
 
 
 def respaldar_disco(nombre: str) -> str:
-    """V4.5.3: copia completa y consistente de la base en DATA_DIR/respaldos. Devuelve el texto del resultado."""
+    """V4.5.5: copia completa y consistente de la base en DATA_DIR/respaldos. Devuelve el texto del resultado."""
     if not os.path.exists(DB_FILE):
         return "disco nuevo: todavía no hay historial que respaldar"
     carpeta = os.path.join(DATA_DIR, "respaldos")
@@ -4308,7 +4345,7 @@ def motor_escalera_v44(used_tier_pct: float, patron: str, ventaja=None, ya_inver
     """Escalón del carril con ⚡ Doble Alineación. Si un tope no deja entrar el escalón, baja uno por uno hasta el
     piso de $25 (nunca sube por encima de lo que la regla autoriza). Devuelve (usd, pct, nivel, motivo)."""
     if RENTA_PEDIDA:
-        return motor_renta(used_tier_pct, sub or patron, cuota)       # V4.5.3
+        return motor_renta(used_tier_pct, sub or patron, cuota)       # V4.5.5
     nivel, da = escalera_v44(patron, ventaja)
     orden = ["n3", "n2", "n1", "escudo"]
     ultimo = None
@@ -4320,7 +4357,7 @@ def motor_escalera_v44(used_tier_pct: float, patron: str, ventaja=None, ya_inver
     return ultimo
 
 
-# ---------------- V4.5.3 · 🌾 Cosecha por sub-patrón: estados, monto y cierre unificado ----------------
+# ---------------- V4.5.5 · 🌾 Cosecha por sub-patrón: estados, monto y cierre unificado ----------------
 
 def renta_estado(clave: str) -> str:
     r = descubridor.fila(clave) if descubridor else None
@@ -4355,11 +4392,12 @@ def _decidir_motores() -> list:
         if rm360_base(patron) == "COSECHA":
             activos.add(patron)
     medir = set() if COMB_DINERO else {"MOD|COMB_CRUZADA", "MOD|COMB_INTERNA"}
-    return cambios + descubridor.recalcular(pats, titulo_patron, activos, avisados, medir)
+    pausas = motores_pausados(cambios)
+    return cambios + descubridor.recalcular(pats, titulo_patron, activos, avisados, medir, pausas)
 
 
 def lineas_motores() -> list:
-    """Resultado con dinero real de cada motor desde la V4.5.3: aquí se ve cuál rinde de verdad."""
+    """Resultado con dinero real de cada motor desde la V4.5.5: aquí se ve cuál rinde de verdad."""
     grupos = {}
     for tabla, (llave, cuota) in {"signals": ("sig_id", "cuota_entrada"), "sombra": ("sig", "cuota"),
                                   "flujo": ("sig", "cuota"), "combinadas": ("id", "cuota")}.items():
@@ -4367,14 +4405,37 @@ def lineas_motores() -> list:
                           f"JOIN {tabla} t ON t.{llave} = c.id WHERE c.tabla = ? AND COALESCE(c.motor, '') <> '' "
                           "AND COALESCE(t.stake_usd, 0) > 0 AND t.resultado IN ('GANADA','PERDIDA')", (tabla,)):
             grupos.setdefault(r["motor"], []).append(r)
-    out = []
+    con = {r["motor"]: r["c"] for r in v36_rows("SELECT motor, COUNT(*) AS c FROM renta_estados WHERE estado = 'COSECHA' "
+                                                "GROUP BY motor")}
+    out = ["<b>Estado</b>"]
+    for clave, nombre in MOTORES_TODOS.items():
+        n = sum(c for k, c in con.items() if clave in str(k or "").split(" + "))
+        p = motor_pausa(clave) if clave in MOTORES_CON_FRENO else ""
+        out.append(f"{'🔬' if p else '💵'} {nombre}: " + ("en medición" + (" por su propio resultado" if p == "auto" else "") if p
+                   else f"con dinero · {n} {'abierto' if n == 1 else 'abiertos'} ahora"))
+    out.append("<b>Con dinero real</b>")
+    antes = len(out)
     for motor, fs in sorted(grupos.items(), key=lambda x: -len(x[1])):
         g, inv = sum(1 for r in fs if r["resultado"] == "GANADA"), sum(float(r["stake_usd"]) for r in fs)
         neto = sum(float(r["neto_usd"] or 0) for r in fs)
         out.append(f"{motor}: {g} ganadas y {len(fs) - g} diferentes · acierto {g / len(fs):.1%} (la cuota pide "
                    f"{statistics.mean(1 / float(r['cuota']) for r in fs):.1%}) · invertido ${inv:,.2f} · neto {neto:+,.2f} USD "
                    f"· ROI real {neto / inv:+.1%}")
-    return out or ["la cuenta de cada motor empieza con las entradas de esta versión"]
+    if len(out) == antes:
+        out.append("la cuenta empieza con la primera entrada cerrada")
+    out.append("<b>Con la misma vara</b> (señales desde la V4.5.5 que cada motor habría abierto, una por partido, a "
+               f"${descubridor.RENTA['unidad']:,.0f})")
+    for clave, nombre in MOTORES_TODOS.items():
+        fs = medido_de_motor(clave)
+        out.append(f"{nombre}: " + (descubridor.txt_renta(descubridor.evaluar(fs, 1)) if fs else "reuniendo sus primeras cerradas"))
+    zona = [f for fs in descubridor.filas_zona().values() for f in fs]
+    if zona:
+        corte = (datetime.now(timezone.utc) - timedelta(days=14)).strftime("%Y-%m-%d")
+        rec = [f for f in zona if f["commence_utc"][:10] >= corte]
+        out.append("<b>Filtros puros en tu historial</b>")
+        out.append(f"últimos {DESC_DIAS} días: {descubridor.txt_renta(descubridor.evaluar(zona, 1))}")
+        out.append(f"últimos 14 días: {descubridor.txt_renta(descubridor.evaluar(rec, 1))}")
+    return out + propuestas_motores()
 
 
 def renta_motivo(clave: str) -> str:
@@ -4387,7 +4448,7 @@ def renta_motivo(clave: str) -> str:
 def motor_renta(used_tier_pct: float, clave: str, cuota):
     """Monto de una 💵: entre el mínimo ($25 o 2.5%) y el 5%, según la muestra. (usd, pct, nivel, motivo)."""
     if not RENTA_ON:
-        return 0.0, 0.0, "escudo", "falta la versión V4.5.3 de descubridor.py junto a main.py: solo medición"
+        return 0.0, 0.0, "escudo", "falta la versión V4.5.5 de descubridor.py junto a main.py: solo medición"
     if not RENTA_DINERO:
         return 0.0, 0.0, "escudo", "RENTA_DINERO=false: el sub-patrón se mide sin dinero"
     if clave.startswith("MOD|COMB_") and not COMB_DINERO:
@@ -4403,7 +4464,9 @@ def motor_renta(used_tier_pct: float, clave: str, cuota):
     if r["motor"] == "360" and rm360_nivel_entrada(clave) == "escudo":
         nivel = "escudo"                                    # 360°: Escudo hasta su primer acierto en vivo
     elif escalera_escudo()[0] or bajo_el_pico():
-        nivel = "escudo"                                    # el Escudo manda sobre los tres motores
+        nivel = "escudo"                                    # el Escudo manda sobre todos los motores
+    elif meta_get("pulso|" + "|".join(clave.split("|")[1:3])) == "en ajuste":
+        nivel = "minimo"                                    # V4.5.5: mercado en ajuste, monto mínimo
     elif r["motor"] == "360":
         # 360°: Nivel 1 (5%) desde su primer acierto; con CLV promedio negativo se queda en el mínimo
         if r["clv"] is None or float(r["clv"]) >= 0:
@@ -4440,6 +4503,197 @@ def sub_invertible(clave: str) -> bool:
         return H2H_LIBRE_ON and sport == "basketball_ncaab" and mer == "H2H"
     return True
 
+
+def zona_invertible(f: dict) -> bool:
+    """¿Esta cerrada del historial estaba en la zona que tus filtros dejan invertir hoy?"""
+    fam, O, roi = f["market_fam"], float(f["cuota_entrada"]), float(f["roi"] or 0)
+    if fam == "h2h" and O < COSECHA_H2H_MIN_DEC:
+        return False
+    return COSECHA_ROI_MIN <= roi < min(COSECHA_ROI_MAX, ROI_TRAMPA_MIN) and not bloqueo_perfil(fam, O, roi, f["linea"])
+
+
+MOTORES_CON_FRENO = {"LIBRE": "descubrimiento libre", "INTERMEDIA": "ventana intermedia",
+                     "COMBINACIONES": "combinaciones de condiciones", "FILTROS": "filtros puros"}
+MOTORES_TODOS = {"360": "3 de 3 · 360°", "3 DE 3": "3 de 3 del sub-patrón", "TEMPRANA": "detección temprana",
+                 "INTERMEDIA": "ventana intermedia", "MUESTRA": "muestra", "LIBRE": "descubrimiento libre",
+                 "COMBINACIONES": "combinaciones de condiciones", "FILTROS": "filtros puros"}
+
+
+def motor_pausa(clave: str) -> str:
+    """'' = con dinero · '1' = en medición por decisión tuya o de arranque · 'auto' = lo pausó su propio resultado."""
+    v = meta_get(f"motor_pausa|{clave}")
+    if v is None:
+        return {"FILTROS": "" if FILTROS_DINERO else "1", "COMBINACIONES": "" if COMBINACIONES_DINERO else "1"}.get(clave, "")
+    return v
+
+
+def _real_de_motor(nombre: str, desde: str = "") -> tuple:
+    """(n, ganadas, neto) de sus últimas MOTOR_FRENO_N entradas con dinero."""
+    fs = v36_rows("SELECT s.resultado, s.neto_usd FROM v45_cosecha c JOIN signals s ON s.sig_id = c.id WHERE c.tabla = 'signals' "
+                  "AND c.motor LIKE ? AND c.created_utc >= ? AND COALESCE(s.stake_usd, 0) > 0 "
+                  "AND s.resultado IN ('GANADA','PERDIDA') ORDER BY s.commence_utc DESC LIMIT ?",
+                  (f"%{nombre}%", desde, max(1, MOTOR_FRENO_N)))
+    return len(fs), sum(1 for r in fs if r["resultado"] == "GANADA"), sum(float(r["neto_usd"] or 0) for r in fs)
+
+
+def medido_de_motor(clave: str, desde: str = "", ultimas: int = 0) -> list:
+    """Cerradas que este motor habría abierto (con dinero o sin él), una por partido, en orden de partido."""
+    fs, vistos = [], set()
+    for r in v36_rows("SELECT event_id, resultado, cuota_entrada, COALESCE(clv_pct, clv_novig_pct) AS clv, motores_teo FROM signals "
+                      "WHERE COALESCE(motores_teo, '') <> '' AND created_utc >= ? AND resultado IN ('GANADA','PERDIDA') "
+                      "ORDER BY commence_utc, created_utc", (desde or "",)):
+        if clave in r["motores_teo"].split(",") and r["event_id"] not in vistos:
+            vistos.add(r["event_id"])
+            fs.append(dict(r))
+    return fs[-ultimas:] if ultimas else fs
+
+
+def motores_pausados(cambios: list) -> set:
+    """Freno y regreso automáticos: cada motor nuevo se mide con sus propias entradas más recientes."""
+    out = set()
+    ahora = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for clave, nombre in MOTORES_CON_FRENO.items():
+        p = motor_pausa(clave)
+        if p == "auto" and MOTOR_FRENO_N > 0:
+            fs = medido_de_motor(clave, meta_get(f"motor_desde|{clave}", "") or "", MOTOR_FRENO_N)
+            ev = descubridor.evaluar(fs, 1)
+            if len(fs) >= MOTOR_FRENO_N and ev["neto_usd"] > 0:
+                meta_set(f"motor_pausa|{clave}", "")
+                meta_set(f"motor_desde|{clave}", ahora)
+                p = ""
+                cambios.append(f"💵 El motor de {nombre} vuelve a invertir: sus últimas {len(fs)} medidas dejaron "
+                               f"{ev['ganadas']} ganadas y neto {ev['neto_usd']:+,.2f} USD a unidad fija.")
+        elif p == "" and MOTOR_FRENO_N > 0:
+            n, g, neto = _real_de_motor(nombre, meta_get(f"motor_desde|{clave}", "") or "")
+            if n >= MOTOR_FRENO_N and neto < 0:
+                meta_set(f"motor_pausa|{clave}", "auto")
+                meta_set(f"motor_desde|{clave}", ahora)
+                p = "auto"
+                cambios.append(f"🔬 El motor de {nombre} pasa a medición: {g} ganadas en sus últimas {n} con dinero, neto "
+                               f"{neto:+,.2f} USD. Vuelve solo cuando sus señales medidas queden en positivo.")
+        if p:
+            out.add(clave)
+    return out
+
+
+def comando_motor(texto: str) -> str:
+    p = texto.strip().upper().split()
+    if len(p) != 3 or p[1] not in MOTORES_CON_FRENO or p[2] not in ("ON", "OFF"):
+        return "Escribe /motor, el nombre (libre, intermedia, combinaciones o filtros) y on u off. Ejemplo: /motor filtros on"
+    meta_set(f"motor_pausa|{p[1]}", "" if p[2] == "ON" else "1")
+    if p[2] == "ON":
+        meta_set(f"motor_desde|{p[1]}", datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    renta_recalcular()
+    return f"Listo: el motor de {MOTORES_CON_FRENO[p[1]]} queda " + ("activo con dinero." if p[2] == "ON" else "en medición, sin dinero.")
+
+
+def lineas_pulso() -> list:
+    """Cómo se mueve cada mercado: últimos días contra los anteriores, dentro de tus filtros."""
+    out = []
+    for base, fs in sorted(descubridor.filas_zona().items(), key=lambda x: -len(x[1])):
+        p = descubridor.pulso(fs)
+        r, a = p["rec"], p["ant"]
+        icono = {"acelerando": "🚀", "en ajuste": "🔧", "estable": "🟢"}.get(p["estado"], "🔬")
+        L = f"{icono} {base.replace('|', ' ')}: {p['estado']}"
+        for nombre, e in ((f"últimos {descubridor.RENTA['pulso_dias']} días", r), ("antes", a)):
+            if e["n"]:
+                L += (f" · {nombre} {e['ganadas']} de {e['n']} ({e['ganadas'] / e['n']:.1%}, la cuota pide {e['requerido']:.1%})"
+                      + (f" CLV {e['clv'] * 100:+.2f}%" if e["clv"] is not None else ""))
+        out.append(L + (" · invierte solo el mínimo" if p["estado"] == "en ajuste" else ""))
+    return out or ["El pulso empieza con las primeras cerradas dentro de tus filtros"]
+
+
+def propuestas_motores() -> list:
+    """Lo que el ecosistema propone con sus propios números. Encender o apagar queda en tus manos."""
+    out = []
+    for clave, nombre in MOTORES_CON_FRENO.items():
+        fs = medido_de_motor(clave)
+        if len(fs) < 30:
+            continue
+        ev, azar, p = descubridor.evaluar(fs, 1), descubridor.prob_azar(fs), motor_pausa(clave)
+        datos = f"{ev['ganadas']} de {ev['n']}, neto {ev['neto_usd']:+,.2f} USD a unidad fija"
+        if p and ev["neto_usd"] > 0 and azar <= 0.10:
+            out.append(f"💡 {nombre}: {datos}, y la suerte sola lo daría {azar:.0%} de las veces. Propuesta: /motor {clave.lower()} on")
+        elif not p and ev["neto_usd"] < 0:
+            out.append(f"💡 {nombre}: {datos}. Propuesta: /motor {clave.lower()} off y seguir midiendo")
+    return out
+
+
+def abrir_por_motores(sport, fam, o, O, juego, commence, fuente, alt_delta, tags, sub_clave, vert_360):
+    """(clave que abre la señal o None, motores que la habrían abierto). Orden: 3 de 3 · 360°, sub-patrón, condición
+    simple, combinación y filtros puros. Los que están en medición se anotan sin poner dinero."""
+    base = grupo_de(sport, fam)
+    sub = descubridor.fila(sub_clave)
+    teo = {"FILTROS"} | ({"360"} if vert_360 else set())
+    teo |= {x for x in str((sub or {}).get("teo") or "").split(" + ") if x}
+    libre = None
+    try:
+        libre, mas = descubridor.coincide_libre(sport, fam, o["name"], o.get("point"), O, juego, commence, fuente, alt_delta, tags)
+        if sub and sub["estado"] == "INVERNAL" and int(sub["n"]) >= descubridor.min_de(base):
+            libre, mas = None, set()          # un sub-patrón con muestra completa y neto negativo no se abre por aquí
+        teo |= mas
+    except Exception as e:
+        print(f"[LIBRE] {type(e).__name__}: {e}")
+    if vert_360 or (sub and sub["estado"] == "COSECHA"):
+        return None, teo
+    if not libre and renta_estado(f"FIL|{base}") == "COSECHA":
+        libre = f"FIL|{base}"
+    return libre, teo
+
+
+CLIMA_CACHE = {}
+
+
+def clima_partido(sport: str, ev: dict) -> str:
+    """Clima previsto en el estadio (fútbol americano y fútbol): sede por ESPN y pronóstico de Open-Meteo, a $0.
+    Si no hay lectura devuelve vacío y la condición simplemente no participa."""
+    if FUENTES is None or not sport.startswith(("americanfootball", "soccer")):
+        return ""
+    k = ev["id"]
+    if k in CLIMA_CACHE and time.monotonic() - CLIMA_CACHE[k][0] < 3600:
+        return CLIMA_CACHE[k][1]
+    txt = ""
+    try:
+        com = parse_iso(ev["commence_time"])
+        par = lambda a, b: difflib.SequenceMatcher(None, _norm_eq(a), _norm_eq(b)).ratio()
+        sede = None
+        for e in (FUENTES.espn_scoreboard(sport, com.astimezone(ET_TZ).strftime("%Y%m%d")) or {}).get("events", []):
+            c = (e.get("competitions") or [{}])[0]
+            eq = {x.get("homeAway"): (x.get("team") or {}).get("displayName", "") for x in c.get("competitors") or []}
+            if par(eq.get("home", ""), ev["home_team"]) >= 0.75 and par(eq.get("away", ""), ev["away_team"]) >= 0.75:
+                sede = c.get("venue") or {}
+                break
+        if sede and sede.get("indoor"):
+            txt = "estadio techado"
+        elif sede and (sede.get("address") or {}).get("city"):
+            ciudad = sede["address"]["city"].split(",")[0]
+            res = (FUENTES._traer("https://geocoding-api.open-meteo.com/v1/search", 30 * 86400,
+                                  {"name": ciudad, "count": 10, "language": "en"}) or {}).get("results") or []
+            estado = ESTADOS_US.get(str(sede["address"].get("state") or "").upper())
+            if sport.startswith("americanfootball"):
+                res = [x for x in res if x.get("country_code") == "US" and estado and x.get("admin1") == estado]
+            if res:
+                h = (FUENTES._traer("https://api.open-meteo.com/v1/forecast", 3600, {
+                    "latitude": res[0]["latitude"], "longitude": res[0]["longitude"], "timezone": "UTC", "forecast_days": 7,
+                    "hourly": "temperature_2m,precipitation,wind_speed_10m"}) or {}).get("hourly") or {}
+                i = (h.get("time") or []).index(com.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:00"))
+                txt = ("viento fuerte" if h["wind_speed_10m"][i] >= 25 else "lluvia o nieve" if h["precipitation"][i] >= 0.5 else
+                       "frío intenso" if h["temperature_2m"][i] <= 2 else "tiempo tranquilo")
+    except Exception as e:
+        print(f"[CLIMA] {type(e).__name__}: {e}")
+    if len(CLIMA_CACHE) > 400:
+        CLIMA_CACHE.clear()
+    CLIMA_CACHE[k] = (time.monotonic(), txt)
+    return txt
+
+
+ESTADOS_US = dict(x.split(":") for x in (
+    "AL:Alabama,AK:Alaska,AZ:Arizona,AR:Arkansas,CA:California,CO:Colorado,CT:Connecticut,DE:Delaware,DC:District of Columbia,"
+    "FL:Florida,GA:Georgia,HI:Hawaii,ID:Idaho,IL:Illinois,IN:Indiana,IA:Iowa,KS:Kansas,KY:Kentucky,LA:Louisiana,ME:Maine,"
+    "MD:Maryland,MA:Massachusetts,MI:Michigan,MN:Minnesota,MS:Mississippi,MO:Missouri,MT:Montana,NE:Nebraska,NV:Nevada,"
+    "NH:New Hampshire,NJ:New Jersey,NM:New Mexico,NY:New York,NC:North Carolina,ND:North Dakota,OH:Ohio,OK:Oklahoma,"
+    "OR:Oregon,PA:Pennsylvania,RI:Rhode Island,SC:South Carolina,SD:South Dakota,TN:Tennessee,TX:Texas,UT:Utah,VT:Vermont,"
+    "VA:Virginia,WA:Washington,WV:West Virginia,WI:Wisconsin,WY:Wyoming").split(","))
 
 SYNC_LOCK = threading.RLock()
 
@@ -4481,7 +4735,7 @@ def sincronizar_registros():
         try:
             vida_cerrar_pendientes()
             subs = descubridor.filas_sub()
-            estados = {r["clave"]: dict(r) for r in v36_rows("SELECT * FROM renta_estados WHERE tipo IN ('SUB','CARRIL')")}
+            estados = {r["clave"]: dict(r) for r in v36_rows("SELECT * FROM renta_estados WHERE tipo IN ('SUB','CARRIL','LIBRE','FILTRO')")}
         except Exception as e:
             print(f"[SINCRONÍA] lectura: {type(e).__name__}: {e}")
             return
@@ -4489,7 +4743,7 @@ def sincronizar_registros():
             if VIDA_ON and vida:
                 vivos, abiertos = set(vida.vivos()), {x.get("codigo") for x in vida.pendientes().values()}
                 for clave, r in estados.items():
-                    if clave.startswith("VERT|") and r["motor"] != "360":
+                    if (clave.startswith("VERT|") and r["motor"] != "360") or r["tipo"] in ("LIBRE", "FILTRO"):
                         continue                                # sin su 3 de 3, la vida se sigue por sub-patrón
                     if r["estado"] == "COSECHA" and clave not in vivos:
                         fs = subs.get(clave) if r["tipo"] == "SUB" else _rm360_cerradas(_rm360_filas(clave))
@@ -4510,7 +4764,7 @@ def sincronizar_registros():
         try:
             if CARRILES_ON and carriles:
                 activos = set(carriles.activos())
-                for clave in activos | {k for k, r in estados.items() if r["estado"] == "COSECHA"}:
+                for clave in activos | {k for k, r in estados.items() if r["estado"] == "COSECHA" and r["tipo"] not in ("LIBRE", "FILTRO")}:
                     r = estados.get(clave)
                     en_cosecha = bool(r and r["estado"] == "COSECHA")
                     det = descubridor.txt_renta(r) if r else "sin historial reciente"
@@ -4524,6 +4778,22 @@ def sincronizar_registros():
                         carriles.baja(clave, det)               # después de contar la entrada que lo cerró
         except Exception as e:
             print(f"[SINCRONÍA] carriles: {type(e).__name__}: {e}")
+
+
+def abrir_registro_libre(clave: str):
+    """Una condición libre entra a la vida de patrones y a los carriles cuando manda su primera señal con dinero."""
+    r = descubridor.fila(clave)
+    if not r:
+        return
+    try:
+        if VIDA_ON and vida:
+            liga, mercado, angulo = _vida_partes(clave)
+            vida.registrar_graduacion(clave, liga, mercado, angulo, [r["clv"]] if r["clv"] is not None else [],
+                                      descubridor.txt_renta(r))
+        if CARRILES_ON and carriles:
+            carriles.alta(clave, r["titulo"], descubridor.txt_renta(r), False, motor_txt(clave))
+    except Exception as e:
+        print(f"[LIBRE] registro: {type(e).__name__}: {e}")
 
 
 def renta_recalcular() -> list:
@@ -4662,7 +4932,7 @@ def liquidar_resultados(force: bool = False) -> int:
             if horas >= SETTLE_AFTER_H:
                 por_liga.setdefault(r["deporte"], []).append((tipo, r))
         cerradas = 0
-        lote = []                                 # V4.5.3: los resultados se guardan juntos en cierre_unificado()
+        lote = []                                 # V4.5.5: los resultados se guardan juntos en cierre_unificado()
         for sport, filas in por_liga.items():
             try:
                 data = api_get(f"/sports/{sport}/scores", {"daysFrom": SCORES_DAYS}, expected_cost=2)
@@ -6966,7 +7236,7 @@ def madurez_clave(clave: str) -> str:
     if RM360_ON:
         # V4.3: la vertical (lado directo) la gobierna la Regla Maestra 360°
         if RENTA_ON:
-            return renta_estado(f"VERT|{clave}")          # V4.5.3: tiene al menos un sub-patrón en Cosecha
+            return renta_estado(f"VERT|{clave}")          # V4.5.5: tiene al menos un sub-patrón en Cosecha
         return "COSECHA" if meta_get(f"rm360|VERT|{clave}") == "COSECHA" else "LABORATORIO"
     if MAPA_VIVO_ON:
         a = meta_get(f"madurez_auto|{clave}")
@@ -7895,6 +8165,10 @@ def rm360_progreso_txt(patron: str) -> str:
 def titulo_patron(patron: str) -> str:
     if patron.startswith("SUB|"):
         return descubridor._titulo_sub(patron) if RENTA_ON else patron
+    if patron.startswith("LIB|"):
+        return descubridor.titulo_libre(patron) if RENTA_ON else patron
+    if patron.startswith("FIL|"):
+        return descubridor.titulo_filtros(patron) if RENTA_ON else patron
     tipo, nombre = patron.split("|", 1)
     if tipo == "MOD":
         return MODULOS.get(nombre, nombre)
@@ -7922,7 +8196,7 @@ def regla_maestra() -> list:
         return []
     if RM360_ON:
         # V4.3: Regla Maestra 360° para todo el ecosistema (lo manual y los Pilares se respetan)
-        cambios = renta_recalcular() if RENTA_ON else []       # V4.5.3: los tres motores se deciden juntos ahí
+        cambios = renta_recalcular() if RENTA_ON else []       # V4.5.5: los tres motores se deciden juntos ahí
         for patron, fs in ([] if RENTA_ON else sorted(patrones_360().items())):
             if patron.startswith("VERT|") and origen_madurez(patron.split("|", 1)[1]) in ("manual", "pilar"):
                 continue
@@ -7935,7 +8209,7 @@ def regla_maestra() -> list:
                 cambios.append(txt)
         if RENTA_ON:
             BIBNO_CACHE["ts"] = -1e9
-            return cambios                       # V4.5.3: vida y carriles ya quedaron al día en renta_recalcular()
+            return cambios                       # V4.5.5: vida y carriles ya quedaron al día en renta_recalcular()
         pats_ = patrones_360()
         try:
             vida_reconciliar(pats_)  # V4.3.8: graduaciones e hibernaciones quedan anotadas en la vida
@@ -7988,7 +8262,13 @@ def regla_maestra() -> list:
 def _vida_partes(patron: str):
     """(liga, mercado, ángulo) de un patrón de la Regla Maestra 360°."""
     tipo, nombre = patron.split("|", 1)
-    if tipo == "SUB":                                   # V4.5.3
+    if tipo == "FIL":
+        liga, _, mercado = nombre.partition("|")
+        return liga, f"{mercado} · filtros puros", "DIRECTO"
+    if tipo == "LIB":
+        liga, mercado, lado, cond = nombre.split("|", 3)
+        return liga, f"{mercado} {lado} · {cond}".replace("  ", " "), "DIRECTO"
+    if tipo == "SUB":                                   # V4.5.5
         liga, mercado, lado, rango = nombre.split("|")
         return liga, f"{mercado} {lado} · ventaja {rango}", "DIRECTO"
     if tipo in ("VERT", "ESPEJO"):
@@ -8067,7 +8347,7 @@ def vida_cerrar_pendientes() -> int:
         r = filas[0]
         res = r["resultado"]
         if RENTA_ON and tabla == "signals" and r["etiqueta"] and r["etiqueta"] != ETQ_COSECHA:
-            vida.anular_entrada(id_senal)            # V4.5.3: la Llave 2 la frenó, no llevó dinero
+            vida.anular_entrada(id_senal)            # V4.5.5: la Llave 2 la frenó, no llevó dinero
             continue
         if res is None:
             continue
@@ -8799,7 +9079,8 @@ if RENTA_ON:
                                  tope=RENTA_TOPE, clv_n=RENTA_CLV_N, unidad=UNIDAD_MIN_USD, invertible=sub_invertible,
                                  min_deporte=_por_deporte(RENTA_MIN_DEPORTE), temprana_n=TEMPRANA_N,
                                  temprana_on=TEMPRANA_ON, dias=TEMPRANA_DIAS,
-                                 dias_deporte=_por_deporte(TEMPRANA_DIAS_DEPORTE))
+                                 dias_deporte=_por_deporte(TEMPRANA_DIAS_DEPORTE), libre_on=LIBRE_ON,
+                                 libre_azar=LIBRE_AZAR, inter_n=INTER_N, zona=zona_invertible)
 
 V45_STATE = {"ultimo_rapido": -1e9}
 V45_TABLAS = ("signals", "sombra", "flujo", "combinadas")
@@ -8809,7 +9090,7 @@ def v45_migrate():
     v36_exec("CREATE TABLE IF NOT EXISTS v45_cosecha (id TEXT, tabla TEXT, patron TEXT, monto REAL, created_utc TEXT, "
              "PRIMARY KEY (id, tabla))")
     if "motor" not in {r["name"] for r in v36_rows("PRAGMA table_info(v45_cosecha)")}:
-        v36_exec("ALTER TABLE v45_cosecha ADD COLUMN motor TEXT")          # V4.5.3
+        v36_exec("ALTER TABLE v45_cosecha ADD COLUMN motor TEXT")          # V4.5.5
     v36_exec("CREATE TABLE IF NOT EXISTS v45_cierres (id TEXT, tabla TEXT, ts TEXT, PRIMARY KEY (id, tabla))")
     if meta_get("v45_cierres_inicio") is None:
         # Solo se reportan los cierres desde el despliegue de la V4.5 (nada de historia vieja de golpe)
@@ -8821,6 +9102,8 @@ def v45_migrate():
         descubridor.migrar()
         if RENTA_ON:
             descubridor.migrar_renta()
+            if "motores_teo" not in _columnas("signals"):
+                v36_exec("ALTER TABLE signals ADD COLUMN motores_teo TEXT")          # V4.5.5
 
 
 def v45_registrar_cosecha(id_senal, tabla, patron, monto):
@@ -8953,7 +9236,7 @@ def _v45_estado_patron(patron: str):
     try:
         if RENTA_ON:
             r = descubridor.fila(patron)
-            return (bool(r and r["estado"] == "COSECHA"), r["titulo"] if r else patron,
+            return (bool(r and r["estado"] == "COSECHA"), r["titulo"] if r else titulo_patron(patron),
                     (f"abre {motor_txt(patron)} · " if r and r["estado"] == "COSECHA" else "")
                     + descubridor.txt_renta(r) if r else "todavía sin cerradas")
         ok = rm360_estado(patron) == "COSECHA"
@@ -9026,7 +9309,7 @@ def v45_reportar_cierres() -> int:
                         grupo_de(r["deporte"], fam), fam, r["seleccion"], r["linea"], float(r["cuota"]), v[0]["roi"])))
                 except Exception as e:
                     print(f"[CIERRE] sub-patrón: {type(e).__name__}: {e}")
-            if RENTA_ON and patron.startswith("SUB|"):
+            if RENTA_ON and patron.startswith(("SUB|", "LIB|", "FIL|")):
                 estados.append(_v45_estado_patron("VERT|" + "|".join(patron.split("|")[1:3])))
         for ok, titulo, det in dict(((t, (o, t, d)) for o, t, d in estados)).values():
             if ok:
@@ -9120,6 +9403,7 @@ def v45_propuestas() -> list:
             pass
     br, pico, dd = curva_bankroll()
     if RENTA_ON:
+        P += propuestas_motores()
         P.append(f"Monto por entrada: de ${escalera_monto('escudo'):,.0f} a ${math.floor(br * RENTA_TOPE):,.0f} sobre "
                  f"${br:,.2f}, según la muestra y el CLV de cada sub-patrón.")
         return P
@@ -9139,7 +9423,7 @@ def v45_voz(momento: str, vaciar: bool = True) -> str:
         L += [f"• {x}" for x in pend[-25:]]
     if descubridor:
         try:
-            L.append("🌾 <b>Los tres motores</b> (3 de 3 · 360°, detección temprana y muestra)" if RENTA_ON else
+            L.append("🌾 <b>Los motores</b> (detalle en /motores)" if RENTA_ON else
                      "🔭 <b>Anticipación y patrones descubiertos</b> (sin monto hasta confirmar en partidos nuevos)")
             L += [f"• {esc(x)}" for x in ((descubridor.lineas_renta() if RENTA_ON else descubridor.lineas_voz(10))
                                           or ["todavía sin patrones"])]
@@ -9149,6 +9433,12 @@ def v45_voz(momento: str, vaciar: bool = True) -> str:
                 L += [f"• {esc(x)}" for x in ctx]
         except Exception as e:
             print(f"[VOZ V4.5] descubridor: {type(e).__name__}: {e}")
+    if RENTA_ON:
+        try:
+            L.append("📡 <b>Pulso del mercado</b>")
+            L += [f"• {esc(x)}" for x in lineas_pulso()]
+        except Exception as e:
+            print(f"[PULSO] {type(e).__name__}: {e}")
     L.append("📦 Paquete para tu Google Sheet: el CSV llega con el cierre de las 4 AM (/export a cualquier hora).")
     L.append("🛠️ <b>Propuestas del radar</b>")
     L += [f"• {esc(x)}" for x in v45_propuestas()]
@@ -9218,10 +9508,15 @@ def manejar_comando(texto: str):
         send_telegram(cambiar_madurez(texto, "COSECHA"))
     elif cmd in ("/laboratorio", "/invernal"):
         send_telegram(cambiar_madurez(texto, "LABORATORIO"))
-    elif cmd == "/motores":                # V4.5.3
+    elif cmd == "/pulso":                  # V4.5.5
         liquidar_resultados(force=True)
-        enviar_largo("⚙️ <b>RESULTADO REAL DE CADA MOTOR</b>\n" + "\n".join(f"• {esc(x)}" for x in lineas_motores()))
-    elif cmd == "/rentabilidad" or (cmd == "/anticipacion" and RENTA_ON):       # V4.5.3
+        enviar_largo("📡 <b>PULSO DEL MERCADO</b> (dentro de tus filtros)\n" + "\n".join(f"• {esc(x)}" for x in lineas_pulso()))
+    elif cmd == "/motor":                  # V4.5.4
+        send_telegram(comando_motor(texto))
+    elif cmd == "/motores":                # V4.5.5
+        liquidar_resultados(force=True)
+        enviar_largo("⚙️ <b>MOTORES DEL ECOSISTEMA</b>\n" + "\n".join(x if x.startswith("<b>") else f"• {esc(x)}" for x in lineas_motores()))
+    elif cmd == "/rentabilidad" or (cmd == "/anticipacion" and RENTA_ON):       # V4.5.5
         enviar_largo("🌾 <b>RENTABILIDAD POR SUB-PATRÓN</b>\n" + ("\n".join(f"• {esc(x)}" for x in descubridor.lineas_renta(20))
                      if RENTA_ON else "La Cosecha por sub-patrón no está activa."))
     elif cmd == "/anticipacion":           # V4.5
@@ -9284,6 +9579,8 @@ def manejar_comando(texto: str):
                       "/silencio on|off — Invernal silencioso (solo llega la 💵 Cosecha)\n"
                       f"/regla — progreso de cada patrón hacia {RM_TXT} (Regla Maestra 360°, incluye 🐺 Competidor B)\n"
                       "/motores — resultado con dinero real de cada motor\n"
+                      "/pulso — cómo se mueve cada mercado esta semana\n"
+                      "/motor filtros on|off (también libre, intermedia, combinaciones) — con dinero o en medición\n"
                       "/rentabilidad — cada sub-patrón con su neto en USD y su estado\n"
                       "/combinadas — récord de las combinadas · /escudo — estado del Escudo de Ganancias")
 
@@ -9625,7 +9922,7 @@ def scanner_loop():
     global API_BLOCK_UNTIL
     API_BLOCK_UNTIL = 0.0
     try:
-        txt_respaldo = respaldar_disco("antes_de_V4.5.3.db")      # V4.5.3: primero la copia, después cualquier cambio
+        txt_respaldo = respaldar_disco("antes_de_V4.5.5.db")      # V4.5.5: primero la copia, después cualquier cambio
     except Exception as e:
         txt_respaldo = f"⚠️ el respaldo no se completó ({type(e).__name__}: {e})"
     print(f"[RESPALDO] {txt_respaldo}")
@@ -9727,19 +10024,22 @@ def scanner_loop():
         f"Escalones: 🌱 <b>{MIN_ROI:.1%}</b> | 🌾 <b>{BASE_ROI:.1%}</b> | ⚡ <b>{HIGH_ROI:.0%}</b> | 🔥 <b>{ELITE_ROI:.0%}+</b> | Tope guía: <b>{MAX_STAKE_PCT:.0%}</b> / partido <b>{MAX_EVENT_PCT:.0%}</b>"
     )
     if RENTA_PEDIDA:
-        # V4.5.3: fuera del saludo las líneas de la escalera anterior ($75 y $100), que hoy tiene tope de 5%
+        # V4.5.5: fuera del saludo las líneas de la escalera anterior ($75 y $100), que hoy tiene tope de 5%
         fuera = ("🚀", "🌾 V4.5", "⚡ Escalera", "🪜", "Bankroll:")
         saludo = "\n".join([
-            "🚀 <b>Real Harvest Radar V4.5.3 ÉLITE</b> activo · 🌾 tres motores en paralelo",
-            f"🌾 Motores: <b>{'ACTIVOS' if RENTA_ON else 'EN PAUSA: falta el descubridor.py V4.5.3 (sin dinero)'}</b>"
+            "🚀 <b>Real Harvest Radar V4.5.5 ÉLITE</b> activo · 🌾 Modo Superproactivo 360°",
+            f"🌾 Motores: <b>{'ACTIVOS' if RENTA_ON else 'EN PAUSA: falta el descubridor.py V4.5.5 (sin dinero)'}</b>"
             f" · dinero <b>{'ON' if (RENTA_ON and RENTA_DINERO) else 'OFF'}</b> · 1) 3 de 3 + 360° · "
             f"2) detección temprana {TEMPRANA_N} de {TEMPRANA_N} ({'ON' if TEMPRANA_ON else 'OFF'}) · 3) muestra de {RENTA_MIN_N}+ con "
-            f"neto en USD positivo (deportes semanales 10+)",
+            f"neto en USD positivo (deportes semanales 10+) · 4) ventana intermedia {INTER_N}+ · 5) descubrimiento libre "
+            f"(<b>{'ON' if LIBRE_ON else 'OFF'}</b> · la suerte sola lo explica {LIBRE_AZAR:.0%} de las veces o menos) · 6) combinaciones "
+            f"({'en medición' if motor_pausa('COMBINACIONES') else 'con dinero'}) · 7) filtros puros "
+            f"({'en medición' if motor_pausa('FILTROS') else 'con dinero'})",
             f"💰 Monto: de ${escalera_monto('escudo'):,.0f} a {RENTA_TOPE:.0%} · bankroll <b>${bankroll_actual():,.2f}</b> · "
             f"CLV promedio negativo → monto mínimo · combinadas {'con dinero' if COMB_DINERO else 'en medición'}",
             f"🔗 Archivos V{VERSION_RADAR}: " + " · ".join(f"{n} {'✅' if ok_ else 'EN ESPERA de esta versión'}" for n, ok_ in (
                 ("main", True), ("descubridor", RENTA_ON), ("carriles", bool(carriles)), ("vida_patrones", bool(vida)))),
-            f"💾 Disco: {esc(txt_respaldo)} · /motores · /rentabilidad · /carriles · /vida",
+            f"💾 Disco: {esc(txt_respaldo)} · /motores · /pulso · /rentabilidad · /carriles · /vida",
         ] + [x for x in saludo.split("\n") if not x.startswith(fuera)])
     enviar_largo(saludo)
     quota_alerted = {"sent": False}
